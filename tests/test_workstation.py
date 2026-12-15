@@ -2424,6 +2424,49 @@ finally:
         ck_server.shutdown()
         ck_server.server_close()
 
+print("33. a new version sent on its own keeps the files it still needs (15 Dec 2026)")
+cv_db, cv_data = fresh("carry")
+_obj = "mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl wood\nf 1/1 2/2 3/3\n"
+_mtl = b"newmtl wood\nmap_Kd T_Crate_BaseColor.png\n"
+_c1 = aws.create_asset(cv_db, cv_data, "crate.obj", _obj.encode())
+aws.add_sidecar(cv_db, cv_data, _c1["id"], "crate.mtl", _mtl)
+aws.add_sidecar(cv_db, cv_data, _c1["id"], "T_Crate_BaseColor.png", png_bytes((120, 80, 40)))
+aws.add_sidecar(cv_db, cv_data, _c1["id"], "notes.txt", b"not referenced")
+_c2 = aws.create_asset(cv_db, cv_data, "crate.obj", (_obj + "v 0 0 1\nf 1/1 3/3 4/1\n").encode())
+_d2 = aws.asset_detail(cv_db, cv_data, _c2["id"])
+expect("v2 sent alone takes the .mtl and the texture it names from v1 (following .mtl to texture)",
+       _d2["version"] == 2 and sorted(_d2["carried"]) == ["T_Crate_BaseColor.png", "crate.mtl"]
+       and _d2["carried_from"] == 1 and not _d2["missing"] and _d2["kind"] == "mesh", _d2)
+expect("... but not files the new model does not refer to",
+       "notes.txt" not in _d2["files"], _d2["files"])
+aws.add_sidecar(cv_db, cv_data, _c2["id"], "T_Crate_BaseColor.png", png_bytes((10, 200, 10)))
+_d2b = aws.asset_detail(cv_db, cv_data, _c2["id"])
+expect("a newer texture sent for v2 replaces the carried one and is no longer called carried",
+       _d2b["carried"] == ["crate.mtl"] and _d2b["carried_from"] == 1
+       and (cv_data / "assets" / str(_c1["id"]) / "T_Crate_BaseColor.png").read_bytes() == png_bytes((120, 80, 40)),
+       _d2b["carried"])
+_check2 = aws.check_asset(cv_db, cv_data, _c2["id"])
+expect("the check of v2 sees the texture (it is no longer 'missing')",
+       _check2["checked"] and any(item["name"].endswith("T_Crate_BaseColor.png") for item in _check2["files"])
+       and not any("missing" in line for line in _check2.get("problems", [])), _check2)
+aws.add_sidecar(cv_db, cv_data, _c2["id"], "crate.mtl", _mtl)
+expect("re-sending the same bytes keeps it marked as carried (it is the same file)",
+       aws.asset_detail(cv_db, cv_data, _c2["id"])["carried"] == ["crate.mtl"])
+_cv_files = _trimesh.Scene(_trimesh.creation.box()).export(file_type="gltf")
+_cv_gltf = next(name for name in _cv_files if name.endswith(".gltf"))
+_cv_bin = next(name for name in _cv_files if name.endswith(".bin"))
+_g1 = aws.create_asset(cv_db, cv_data, "rock.gltf", _cv_files[_cv_gltf])
+aws.add_sidecar(cv_db, cv_data, _g1["id"], _cv_bin, _cv_files[_cv_bin])
+_g2 = aws.create_asset(cv_db, cv_data, "rock.gltf", _cv_files[_cv_gltf].replace(b'"asset"', b'"extras":{"v":2},"asset"', 1))
+expect("a .gltf's .bin is carried too", aws.asset_detail(cv_db, cv_data, _g2["id"])["carried"] == [_cv_bin],
+       aws.asset_detail(cv_db, cv_data, _g2["id"]))
+_sep = aws.create_asset(cv_db, cv_data, "crate.obj", _obj.encode() + b"# other\n", new_asset=True)
+expect("a separate asset with the same name carries nothing",
+       not aws.asset_detail(cv_db, cv_data, _sep["id"])["carried"])
+_viewer_js = (ROOT / "server" / "static" / "viewer.js").read_text(encoding="utf-8")
+expect("the viewer sends a dropped file that replaces a carried one (not as an asset of its own)",
+       "...(asset.carried || [])" in _viewer_js and "verdict-carried" in _viewer_js)
+
 print()
 print("FAILURES:", failures if failures else "none")
 raise SystemExit(1 if failures else 0)

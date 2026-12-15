@@ -1,5 +1,50 @@
 # Unreleased (on `main`)
 
+* **A new version keeps the files it still needs (15 Dec).** A new version of
+  a model sent on its own (the textures did not change) used to arrive with
+  none of them: grey in the viewer, "missing" in the check, nothing on the
+  asset page. The Workstation now copies each file the new model refers to
+  from the version before (following the `.mtl` to its textures) and says so:
+  "Carried from v2". A newer file dropped with the model, or onto it later,
+  replaces the carried one.
+
+* **A texture previewer in the Workstation (15 Dec).** A texture on its own has
+  four views: Image, Tiled (3 x 3, for seams), Channels (red, green, blue and
+  alpha apart, named for a packed map) and Sphere (lit, with the rest of its
+  set from the library by name: base colour, normal map in either convention,
+  ORM or separate maps, emissive, opacity; repeat 1x, 2x or 4x).
+
+* **Notes reach the dashboard (15 Dec).** The gate's notes (a normal map's
+  green, a packed mask, an animated GIF) were sent with every verdict but not
+  kept. AssetHealth stores them now, lists files whose newest verdict passed
+  with notes in a **Passed with notes** panel (and a card), shows a failure's
+  notes under its reasons, and the asset page's history shows them too.
+  PostgreSQL: migration `0004_verdict_warnings`.
+
+* **Naming presets know the common map names (15 Dec).** Epic's naming page asks
+  for `T_` and leaves the map word free; Unity and Godot name none. Every engine
+  preset now accepts the names Substance, Quixel, Poly Haven and
+  TextureGenerator export (`_BaseColor`, `_AO`, `_Height`, `_Roughness`,
+  `_diff`, `_nor` ...), a normal map may say its green (`_Normal_DX`,
+  `_nor_gl`), and a name may end in a resolution (`_diff_4k`). In a Unity
+  project a `_Roughness` or `_ORM` map gets a note: Unity reads smoothness.
+
+* **Real-world size (15 Dec).** `[mesh] size = [min, max]` is the largest side
+  of the placed model in metres, usually per category (`[tags.doors] size =
+  [1.8, 3.0]`, or the Size boxes on the Rules page's Categories). Units come
+  from the file (glTF metres, FBX UnitScaleFactor, USD metersPerUnit, 3MF and
+  Collada units) or from `[mesh] units` for OBJ, PLY, STL and OFF. A model
+  outside the range fails, with the unit mix-up that explains it ("100x too
+  big: written in centimetres, read as metres?"). Without a range, a model
+  under 1 mm or over 10 km gets a note. Saving categories on the Rules page
+  keeps the keys the page does not show (it used to keep only the polygon
+  number).
+
+* **Texture libraries in `--audit` (15 Dec).** A folder of texture sets kept for
+  picking is not a pile of orphans: mark it with an empty `.agklibrary` file,
+  `[filters] libraries` or `--library`, and its unused textures are listed
+  apart and do not fail the audit. A folder that looks like one gets a hint.
+
 * **Subfolders are checked by default (17 Nov).** Point the gate at the
   folder you want checked; it checks everything below it. Leave parts out with
   `.agkignore` or `[filters] include`, or check only the folder's own files

@@ -313,7 +313,7 @@ try:
     narrow = agk.build_naming_pattern(("_Albedo",))
     expect("a studio list still narrows it", not narrow.search("rock_Normal") and narrow.search("rock_albedo"))
     expect("the FAILED line lists a few and counts the rest",
-           agk.describe_suffixes(agk.Budget().texture_suffixes).endswith("and 22 more"))
+           agk.describe_suffixes(agk.Budget().texture_suffixes).endswith("and 34 more"))
 
     print("8. Mesh names: one optional rule, the same in the gate and every DCC")
     document, blob = gltf_document(TRIANGLE, indices=[0, 1, 2])
@@ -415,7 +415,7 @@ try:
                            "--dsn", str(target), "--init-schema"], capture_output=True, text=True,
                           cwd=str(ROOT), timeout=300)
     expect("the exception arrives in the copy", "exceptions               1" in done.stdout, done.stdout[-400:])
-    expect("--init-schema records the migrations it contains", "recorded 3 migration(s)" in done.stdout)
+    expect("--init-schema records the migrations it contains", "recorded 4 migration(s)" in done.stdout)
     plan = subprocess.run([sys.executable, "-m", "enterprise.cli", "migrate", "--dsn", str(target),
                            "--plan"], capture_output=True, text=True, cwd=str(ROOT), timeout=300)
     expect("so the first preview has nothing to apply", "nothing to apply" in plan.stdout, plan.stdout)

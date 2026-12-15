@@ -44,7 +44,10 @@ ENGINE_CONVENTION = {"unreal": "directx", "unity": "opengl", "godot": "opengl",
 CONVENTION_WORDS = {"opengl": "OpenGL (green up)", "directx": "DirectX (green down)"}
 
 _NORMAL_NAME = re.compile(
-    r"(?:^|_)(?:normal|nrm|nor|n)(?:_?(gl|ogl|opengl|dx|directx))?$", re.IGNORECASE)
+    r"(?:^|_)(?:normal|nrm|nor|n)(?:_?(gl|ogl|opengl|dx|directx))?(?:[_\-]\d+k?)?$", re.IGNORECASE)
+#: A trailing index or resolution (_02, _4k, _2K) after the map name. It needs
+#: its own separator: "_n64" is an N64 texture, not a normal map numbered 64.
+_TRAILING_NUMBER = re.compile(r"[_\-]\d+k?$", re.IGNORECASE)
 
 #: Packed-mask names (last part of the file name) and what each channel holds.
 PACKED_LAYOUTS = {
@@ -75,8 +78,34 @@ def normal_name_convention(path: Path) -> tuple[bool, str]:
 
 
 def packed_layout(path: Path) -> Optional[tuple]:
-    last = re.split(r"[_\-. ]", Path(path).stem)[-1].lower()
+    stem = _TRAILING_NUMBER.sub("", Path(path).stem) or Path(path).stem
+    last = re.split(r"[_\-. ]", stem)[-1].lower()
     return PACKED_LAYOUTS.get(last)
+
+
+#: Maps that hold roughness, by the last part of their name.
+_ROUGHNESS_NAMES = {"roughness", "rough", "orm", "arm", "rma", "mra", "occlusionroughnessmetallic",
+                    "metallicroughness", "aorm"}
+
+
+def engine_map_note(path: Path, budget) -> str:
+    """A note when a map's kind does not suit the project's engine.
+
+    Unity's Lit shaders (Standard, URP, HDRP) read smoothness, not roughness:
+    a _Roughness map or an ORM pack works there only once inverted into the
+    metallic map's alpha (or through a custom Shader Graph). Only said when
+    Unity is the project's one engine."""
+    engines = {key for key, *_ in getattr(budget, "naming_conventions", ())
+               if key in ENGINE_CONVENTION}
+    if engines != {"unity"}:
+        return ""
+    stem = _TRAILING_NUMBER.sub("", Path(path).stem) or Path(path).stem
+    last = re.split(r"[_\-. ]", stem)[-1].lower()
+    if last not in _ROUGHNESS_NAMES:
+        return ""
+    return ("a roughness map in a Unity project: Unity's Lit shaders read smoothness "
+            "(1 - roughness) from the metallic map's alpha; invert it into _MetallicSmoothness "
+            "or _MaskMap, or use a shader that reads roughness")
 
 
 def expected_convention(budget) -> str:

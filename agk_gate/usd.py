@@ -54,6 +54,8 @@ class UsdSummary:
     packed: tuple = ()
     #: (points (n, 3) world space, triangles (m, 3)) per mesh, for the scene loader.
     meshes: tuple = field(default=(), compare=False)
+    #: The stage's metersPerUnit (USD's default is 0.01: centimetres).
+    meters_per_unit: float = 0.01
 
 
 def available() -> bool:
@@ -142,7 +144,8 @@ def _read_cached(path_string: str, modified_ns: int, epsilon: float, ratio: floa
     return UsdSummary(triangles=triangles, material_slots=len(materials) + unbound,
                       uv_channels=len(uv_names), max_influences=worst, degenerate=degenerate,
                       unresolved=tuple(str(item) for item in unresolved), resolved=resolved,
-                      packed=packed, meshes=tuple(meshes))
+                      packed=packed, meshes=tuple(meshes),
+                      meters_per_unit=float(UsdGeom.GetStageMetersPerUnit(stage) or 0.01))
 
 
 _QUIET = threading.Lock()
