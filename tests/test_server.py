@@ -1286,5 +1286,50 @@ expect("... and the page without a path or name says which asset is needed",
 _dash.shutdown()
 _dash.server_close()
 
+print("18. notes (warnings) reach the dashboard (15 Dec 2026)")
+nw_db = fresh_db("notes.db")
+_green = "green reads as OpenGL (green up) but this project's engine reads DirectX (green down)"
+ahs.record_verdict(nw_db, {"file": "T_Rock_N.png", "filepath": "D:/Game/T_Rock_N.png", "passed": True,
+                           "status": "PASSED", "metric": "1024x1024", "hostname": "ART-PC-07",
+                           "filesize": 100, "warnings": [_green]})
+ahs.record_verdict(nw_db, {"file": "T_Fire.gif", "filepath": "D:/Game/T_Fire.gif", "passed": True,
+                           "status": "PASSED", "metric": "64x64", "hostname": "ART-PC-07",
+                           "filesize": 50, "warnings": ["animated (3 frames)"]})
+ahs.record_verdict(nw_db, {"file": "SM_Box.obj", "filepath": "D:/Game/SM_Box.obj", "passed": False,
+                           "status": "FAILED", "metric": "9 tris", "hostname": "ART-PC-07",
+                           "problems": ["too many"], "warnings": ["a note on a failure"]})
+_noted = ahs.passed_with_notes(nw_db)
+expect("warnings are stored with the verdict and listed as 'passed with notes', newest first",
+       [row["filename"] for row in _noted] == ["T_Fire.gif", "T_Rock_N.png"]
+       and _noted[1]["warnings"] == [_green], _noted)
+_same, _unchanged = ahs.record_verdict(nw_db, {"file": "T_Fire.gif", "filepath": "D:/Game/T_Fire.gif",
+                                               "passed": True, "status": "PASSED", "metric": "64x64",
+                                               "hostname": "ART-PC-07", "filesize": 50,
+                                               "warnings": ["animated (3 frames)"]})
+expect("the same verdict with the same notes is not stored twice", _unchanged)
+_fixed, _unchanged = ahs.record_verdict(nw_db, {"file": "T_Fire.gif", "filepath": "D:/Game/T_Fire.gif",
+                                                "passed": True, "status": "PASSED", "metric": "64x64",
+                                                "hostname": "ART-PC-07", "filesize": 50})
+expect("a newer verdict without the note is news, and the file leaves the list",
+       not _unchanged and [row["filename"] for row in ahs.passed_with_notes(nw_db)] == ["T_Rock_N.png"])
+_shame = ahs.wall_of_shame(nw_db)
+expect("a failure's notes ride along with its reasons", _shame[0]["warnings"] == ["a note on a failure"],
+       _shame)
+_page = ahs.render_dashboard(nw_db)
+expect("the dashboard shows a 'Passed with notes' panel and card",
+       "Passed with notes" in _page and "T_Rock_N.png" in _page and "green reads as OpenGL" in _page
+       and "Game &middot; ART-PC-07" in _page
+       and "note: a note on a failure" in _page, _page[_page.find("Passed with notes"):][:400])
+expect("an old dashboard database gains the table on start (no data lost)",
+       ahs.init_db(nw_db) is None and len(ahs.passed_with_notes(nw_db)) == 1)
+expect_bad = None
+try:
+    ahs._normalise({"name": "a.png", "passed": True, "warnings": [1]})
+except ValueError as exc:
+    expect_bad = str(exc)
+expect("warnings must be strings", expect_bad and "warnings" in expect_bad, expect_bad)
+expect("the asset page's history shows a verdict's notes",
+       ahs.asset_history(nw_db, "D:/Game/T_Rock_N.png")[0]["warnings"] == [_green])
+
 print("FAILURES:", failures if failures else "none")
 raise SystemExit(1 if failures else 0)

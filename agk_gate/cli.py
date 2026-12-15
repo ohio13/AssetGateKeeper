@@ -29,7 +29,7 @@ from agk_gate.common import (
     RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, trimesh, __version__, walk_files,
 )
 from agk_gate.config import (
-    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS, MemoryTotal,
+    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS, load_rules, MemoryTotal,
     preset_summary, PRESETS, resolve_budget, resolve_exceptions, resolve_totals, run_init,
     TAG_MODES, Verdict,
 )
@@ -1450,6 +1450,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--exclude", action="append", metavar="GLOB", default=None,
                         help="ignore files matching this glob, e.g. 'preview_*' "
                              "(repeatable; same as [filters] exclude)")
+    parser.add_argument("--library", action="append", metavar="GLOB", default=None,
+                        help="with --audit: a folder of textures kept for picking (a texture "
+                             "library); its unused textures are not orphans (repeatable; same "
+                             "as [filters] libraries, or an empty .agklibrary file in the folder)")
     parser.add_argument("--include", action="append", metavar="GLOB", default=None,
                         help="check only files in folders matching this glob, e.g. 'MM_*' "
                              "(repeatable; same as [filters] include; .agkignore files "
@@ -1828,7 +1832,18 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
         if root.is_file():
             LOG.error("--audit needs a folder, not a single file")
             return 2
-        return run_audit(watch_dir, Scope(watch_dir, tuple(getattr(args, "include", None) or ())))
+        # [filters] libraries is read from the rules when there are any; the
+        # rest of the budget plays no part in an audit.
+        libraries = tuple(getattr(args, "library", None) or ())
+        rules_file = Path(args.rules) if args.rules else watch_dir / RULES_FILENAME
+        if rules_file.is_file():
+            try:
+                libraries = tuple(load_rules(rules_file)[0].libraries) + libraries
+            except ConfigError as exc:
+                LOG.error("%s", exc)
+                return 2
+        return run_audit(watch_dir, Scope(watch_dir, tuple(getattr(args, "include", None) or ())),
+                         libraries)
 
     if trimesh is None or Image is None:
         missing = [name for name, module in (("trimesh", trimesh), ("pillow", Image)) if module is None]

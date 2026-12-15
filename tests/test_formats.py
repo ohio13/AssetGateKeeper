@@ -2222,6 +2222,162 @@ for _hook, _suffixes in (("git pre-commit", git_pre_commit.ASSET_SUFFIXES),
            set(agk.TRACKED_SUFFIXES) <= set(_suffixes), sorted(set(agk.TRACKED_SUFFIXES) - set(_suffixes)))
 expect("git pre-push gates fbx/tga/jpg", " fbx " in push_hook and " tga " in push_hook and " jpg " in push_hook)
 
+print("§9e. engine presets accept the common map names (15 Dec 2026)")
+def _naming(preset):
+    return agk.Budget.from_mapping(agk.parse_rules_text(f'[naming]\npreset = ["{preset}"]\n'))
+_common = ("T_Rock_BaseColor", "T_Rock_AO", "T_Rock_Height", "T_Rock_Normal", "T_Rock_Roughness",
+           "T_Rock_ORM", "T_Rock_Normal_DX", "T_Rock_Normal_GL", "T_Rock_nor_gl", "T_Rock_Albedo_02")
+for _preset in ("unreal", "unity", "godot", "gltf", "default"):
+    _refused = [name for name in _common if agk.texture_name_problem(name, _naming(_preset))]
+    expect(f"{_preset}: a Substance/Quixel/TextureGenerator set passes", not _refused, _refused)
+expect("unreal still wants T_ and keeps its short forms",
+       agk.texture_name_problem("Rock_BaseColor", _naming("unreal"))
+       and not agk.texture_name_problem("T_Rock_D", _naming("unreal"))
+       and not agk.texture_name_problem("T_Rock_BC", _naming("unreal")))
+expect("a name that says nothing still fails (T_Rock_Final, T_Rock_Macro)",
+       agk.texture_name_problem("T_Rock_Final", _naming("unreal"))
+       and agk.texture_name_problem("T_Rock_Macro", _naming("unity")))
+expect("a convention tag counts only after a normal-map name (T_Rock_BaseColor_DX fails)",
+       agk.texture_name_problem("T_Rock_BaseColor_DX", _naming("unreal")))
+expect("Poly Haven downloads pass by default, resolution and all (rock_wall_diff_4k, _nor_gl_4k)",
+       not agk.texture_name_problem("rock_wall_diff_4k", agk.Budget())
+       and not agk.texture_name_problem("rock_wall_nor_gl_4k", agk.Budget())
+       and not agk.texture_name_problem("rock_wall_arm_2k", agk.Budget()))
+expect("... and their maps are still read for what they are",
+       agk.is_normal_name(Path("rock_wall_nor_gl_4k.png"))
+       and _tc.normal_name_convention(Path("rock_wall_nor_gl_4k.png")) == (True, "opengl")
+       and _tc.packed_layout(Path("rock_wall_arm_2k.png")) == ("occlusion", "roughness", "metallic"))
+_px_dir.mkdir(parents=True, exist_ok=True)
+expect("'_n64' is an N64 texture, not a normal map numbered 64 (TextureGenerator's previews)",
+       not agk.is_normal_name(Path("Rock_mixed_n64.jpg"))
+       and _tc.normal_name_convention(Path("T_Rock_n64.png")) == (False, "")
+       and agk.is_normal_name(Path("T_Rock_N_02.png")))
+_rough = _px_dir / "T_Rock_Roughness.png"
+_PImg.new("L", (64, 64), 140).save(_rough)
+expect("a roughness map in a Unity project passes with a note (Unity reads smoothness)",
+       _says(_rough, _unity)[0] == [] and any("Unity's Lit shaders read smoothness" in line
+                                               for line in _says(_rough, _unity)[1]),
+       _says(_rough, _unity))
+expect("... nothing to say in Unreal, or when the project names more than one engine",
+       _says(_rough, _unreal) == ([], [])
+       and _says(_rough, '[naming]\npreset = ["unity", "unreal"]\n') == ([], []))
+_dupes = [key for key, preset in agk.NAMING_PRESETS.items()
+          if len({item.lower() for item in preset["texture_suffixes"]}) != len(preset["texture_suffixes"])]
+expect("no preset lists the same ending twice (the failure line counts them)", not _dupes, _dupes)
+shutil.rmtree(_px_dir, ignore_errors=True)
+
+print("§9f. --audit: texture libraries are not orphans (15 Dec 2026)")
+_lib = Path(tempfile.mkdtemp(prefix="agk_library_"))
+(_lib / "Props").mkdir()
+(_lib / "Props" / "SM_Crate.obj").write_text("mtllib SM_Crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+(_lib / "Props" / "SM_Crate.mtl").write_text("newmtl a\nmap_Kd T_Crate_BaseColor.png\n")
+_PImg.new("RGB", (64, 64), (90, 60, 30)).save(_lib / "Props" / "T_Crate_BaseColor.png")
+_PImg.new("RGB", (64, 64), (1, 2, 3)).save(_lib / "Props" / "T_Lost_BaseColor.png")
+for _folder in ("Library/Rock", "Library/Moss", "Kits/Sand"):
+    (_lib / _folder).mkdir(parents=True)
+    for _i, _map in enumerate(("BaseColor", "Normal", "Roughness", "AO", "Height", "ORM")):
+        _PImg.new("RGB", (64, 64), (_i * 30, len(_folder) * 5, 40)).save(
+            _lib / _folder / f"T_{Path(_folder).name}_{_map}.png")
+_audit = run_gate(_lib, "--audit")
+expect("without libraries: every unused texture is an orphan, and a folder of them gets a hint",
+       _audit.returncode == 1 and "19 orphaned texture(s)" in _audit.stdout
+       and "HINT  Library/ has 12 texture(s) no model uses" in _audit.stdout
+       and "HINT  Kits/ has" not in _audit.stdout
+       and ".agklibrary" in _audit.stdout, _audit.stdout[-900:])
+(_lib / "Library" / ".agklibrary").write_text("")
+_audit = run_gate(_lib, "--audit")
+expect("an .agklibrary file marks the folder and everything under it",
+       "7 orphaned texture(s)" in _audit.stdout and "ORPHAN  " + str(Path("Props") / "T_Lost_BaseColor.png") in _audit.stdout
+       and "LIBRARY  Library/   12 texture(s) no model uses" in _audit.stdout
+       and "12 in libraries" in _audit.stdout, _audit.stdout[-900:])
+_audit = run_gate(_lib, "--audit", "--library", "Kits")
+expect("--library GLOB does the same from the command line",
+       "LIBRARY  Kits/   6 texture(s)" in _audit.stdout and "18 in libraries" in _audit.stdout,
+       _audit.stdout[-600:])
+(_lib / "rules.toml").write_text('[filters]\nlibraries = ["Kits/*"]\n')
+_audit = run_gate(_lib, "--audit")
+expect("... and [filters] libraries from rules.toml (a glob per folder)",
+       "LIBRARY  Kits/Sand/   6 texture(s)" in _audit.stdout and "1 orphaned texture(s)" in _audit.stdout,
+       _audit.stdout[-600:])
+expect("a library still has its duplicates and a used texture is never in one",
+       "T_Crate_BaseColor" not in _audit.stdout.split("LIBRARY")[0].split("ORPHAN")[-1])
+(_lib / "rules.toml").write_text('[filters]\nlibraries = "Kits"\n')
+_audit = run_gate(_lib, "--audit")
+expect("a malformed libraries setting is refused with the file named",
+       _audit.returncode == 2 and "libraries must be a list" in (_audit.stdout + _audit.stderr),
+       _audit.stdout + _audit.stderr)
+shutil.rmtree(_lib, ignore_errors=True)
+
+print("§9g. real-world size: per category, in the file's own unit (15 Dec 2026)")
+_sz = Path(tempfile.mkdtemp(prefix="agk_size_"))
+trimesh = _tm
+trimesh.Scene(trimesh.creation.box((120.0, 80.0, 60.0))).export(_sz / "SM_Crate.glb")
+trimesh.Scene(trimesh.creation.box((1.2, 0.8, 0.6))).export(_sz / "SM_Good.glb")
+trimesh.creation.box((120.0, 80.0, 60.0)).export(_sz / "SM_Crate.obj")
+_ranged = agk.Budget.from_mapping(agk.parse_rules_text("[mesh]\nsize = [0.3, 2.0]\n"))
+_verdict = agk.Gatekeeper(_ranged).check(_sz / "SM_Crate.glb")
+expect("a glTF crate 120 m across fails a 0.3-2 m size, and the unit mix-up is named",
+       any("largest side 120 m is above the 2 m maximum" in line and "100x too big: written in "
+           "centimetres, read as metres?" in line for line in _verdict.problems)
+       and dict(_verdict.stats)["size_mm"] == 120000, _verdict.problems)
+expect("... the right size passes, and the metric says how big it is",
+       agk.Gatekeeper(_ranged).check(_sz / "SM_Good.glb").passed
+       and "1.2 m" in agk.Gatekeeper(_ranged).check(_sz / "SM_Good.glb").metric)
+_cm = agk.Budget.from_mapping(agk.parse_rules_text('[mesh]\nsize = [0.3, 2.0]\nunits = "cm"\n'))
+expect("an OBJ carries no unit: [mesh] units = \"cm\" reads 120 x 80 x 60 as 1.2 m",
+       agk.Gatekeeper(_cm).check(_sz / "SM_Crate.obj").passed
+       and not agk.Gatekeeper(_ranged).check(_sz / "SM_Crate.obj").passed)
+_cube100 = ([(a * 100.0, b * 100.0, c * 100.0) for a in (0, 1) for b in (0, 1) for c in (0, 1)],
+            [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+_fbx_cm = write_fbx(_sz / "SM_Cube_cm.fbx", [{"name": "SM_Cube_cm", "kind": "Mesh", "parent": None,
+                                               "vertices": _cube100[0], "polygons": _cube100[1],
+                                               "uv_sets": [], "material": "crate_mat"}])
+_fbx_m = _sz / "SM_Cube_m.fbx"
+_fbx_m.write_text(_fbx_cm.read_text(encoding="utf-8").replace(
+    "Objects:  {", 'GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n'
+    '\t\tP: "UnitScaleFactor", "double", "Number", "",100\n\t}\n}\nObjects:  {', 1), encoding="utf-8")
+_fbx_budget = agk.Budget.from_mapping(agk.parse_rules_text(
+    "[mesh]\nsize = [0.3, 2.0]\nmax_material_slots = 8\n"))
+expect("an FBX in centimetres (no UnitScaleFactor) 100 units across is 1 m",
+       agk.Gatekeeper(_fbx_budget).check(_fbx_cm).passed,
+       agk.Gatekeeper(_fbx_budget).check(_fbx_cm).problems)
+expect("... and with UnitScaleFactor 100 (metres) it is 100 m, named as such",
+       any("largest side 100 m" in line and "FBX's own unit" in line
+           for line in agk.Gatekeeper(_fbx_budget).check(_fbx_m).problems),
+       agk.Gatekeeper(_fbx_budget).check(_fbx_m).problems)
+_tiny = agk.Budget.from_mapping(agk.parse_rules_text('[mesh]\nunits = "mm"\n'))
+_said = agk.Gatekeeper(_tiny).check(_sz / "SM_Good.glb").warnings
+expect("without a size range nothing is judged, except a size no asset has (a note, not a failure)",
+       not agk.Gatekeeper(agk.Budget()).check(_sz / "SM_Good.glb").warnings
+       and not agk.Gatekeeper(_tiny).check(_sz / "SM_Crate.obj").warnings, _said)
+trimesh.creation.box((120000.0, 1.0, 1.0)).export(_sz / "SM_Road.obj")
+_road = agk.Gatekeeper(agk.Budget()).check(_sz / "SM_Road.obj")
+expect("... a road 120 km long is noted: the unit is almost certainly wrong",
+       _road.passed and any("largest side 120 km is above what any real asset measures" in line
+                            and "almost certainly wrong" in line for line in _road.warnings), _road.warnings)
+expect('... and [mesh] size_check = "off" says nothing',
+       not agk.Gatekeeper(agk.Budget.from_mapping(agk.parse_rules_text(
+           '[mesh]\nsize_check = "off"\n'))).check(_sz / "SM_Road.obj").warnings)
+(_sz / "Doors").mkdir()
+trimesh.Scene(trimesh.creation.box((1.0, 2.2, 0.1))).export(_sz / "Doors" / "SM_Door.glb")
+trimesh.Scene(trimesh.creation.box((0.1, 0.22, 0.01))).export(_sz / "Doors" / "SM_Door_Small.glb")
+(_sz / "rules.toml").write_text('[tags.doors]\nsize = [1.8, 3.0]\n', encoding="utf-8")
+_run = run_gate(_sz, "--once", "--json", "--no-cache")
+_rows = json_verdicts(_run)
+expect("a category says how big its things are: [tags.doors] size = [1.8, 3.0] for the Doors folder",
+       _rows.get("SM_Door.glb", {}).get("passed") is True
+       and any("below the 1.8 m minimum" in line and "10x too small" in line
+               for line in _rows.get("SM_Door_Small.glb", {}).get("problems", [])),
+       (_run.stdout[-800:], _run.stderr[-400:]))
+for _bad in ("[mesh]\nsize = [2.0, 1.0]\n", "[mesh]\nsize = 2\n", '[mesh]\nunits = "furlong"\n',
+             '[mesh]\nsize_check = "fail"\n'):
+    try:
+        agk.Budget.from_mapping(agk.parse_rules_text(_bad))
+        expect(f"refused: {_bad.strip()}", False)
+    except agk.ConfigError:
+        expect(f"refused: {_bad.strip()}", True)
+shutil.rmtree(_sz, ignore_errors=True)
+
 print()
 print("FAILURES:", failures if failures else "none")
 raise SystemExit(1 if failures else 0)

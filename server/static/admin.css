@@ -152,3 +152,8 @@ label.wide { margin-top: 12px; }
 .audit-scroll { overflow-x: auto; }
 .audit td { overflow-wrap: anywhere; }
 #normal-convention-note { margin-top: 10px; }
+
+/* Categories: the size range is two small boxes. */
+.tags td.size { white-space: nowrap; }
+.tags td.size input { width: 4.5em; min-width: 0; }
+.tags td.size .sub { margin: 0 4px; }

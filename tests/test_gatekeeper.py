@@ -863,11 +863,16 @@ expect("a stem that already ends with a configured suffix is left alone",
        agk_healer.choose_suffix("wall_normal", suffixes) is None,
        "_normal already IS the _Normal suffix, case-insensitively")
 expect("the suffix is inferred from 'rough'",
-       agk_healer.choose_suffix("metal_rough", suffixes) == "_Roughness")
+       agk_healer.choose_suffix("metal_rough_v2", suffixes) == "_Roughness")
 expect("the suffix is inferred from 'basecolor'",
-       agk_healer.choose_suffix("floor_basecolor_2k", suffixes) == "_BaseColor")
+       agk_healer.choose_suffix("floor_basecolor_final", suffixes) == "_BaseColor")
+# (metal_rough, floor_basecolor_2k and wall_orm_4k pass as they are since 15 Dec
+# 2026: Poly Haven's short names and a resolution at the end are accepted.)
+expect("Poly Haven names need no heal: metal_rough, floor_basecolor_2k, wall_orm_4k",
+       all(agk_healer.choose_suffix(name, suffixes) is None
+           for name in ("metal_rough", "floor_basecolor_2k", "wall_orm_4k")))
 expect("the suffix is inferred from 'orm'",
-       agk_healer.choose_suffix("wall_orm_4k", suffixes) == "_ORM")
+       agk_healer.choose_suffix("wall_orm_final", suffixes) == "_ORM")
 expect("a name that already ends in _BaseColor is left alone",
        agk_healer.choose_suffix("floor_basecolor", suffixes) is None)
 expect("a name that already ends in _ORM is left alone",

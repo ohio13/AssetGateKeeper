@@ -358,6 +358,15 @@ CREATE TABLE IF NOT EXISTS modifications (
     action     TEXT    NOT NULL
 );
 
+-- Notes the gate made without failing the file: a normal map whose green points
+-- the wrong way, a packed mask never packed, an animated GIF (15 Dec 2026).
+CREATE TABLE IF NOT EXISTS warnings (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    verdict_id INTEGER NOT NULL REFERENCES verdicts(id) ON DELETE CASCADE,
+    message    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warnings_verdict ON warnings(verdict_id);
+
 -- The dashboard's three queries, and nothing else.
 CREATE INDEX IF NOT EXISTS idx_verdicts_passed    ON verdicts(passed);
 CREATE INDEX IF NOT EXISTS idx_verdicts_timestamp ON verdicts(timestamp DESC);
@@ -599,6 +608,12 @@ def _normalise(payload: dict) -> dict:
     if not isinstance(filename, str) or not filename:
         raise ValueError("'name' (filename) is required")
 
+    warnings = pick("warnings", "notes", default=[])
+    if warnings is None:
+        warnings = []
+    if not isinstance(warnings, list) or not all(isinstance(item, str) for item in warnings):
+        raise ValueError("'warnings' must be a list of strings")
+
     filesize = pick("size_bytes", "filesize", default=-1)
     if isinstance(filesize, bool) or not isinstance(filesize, int):
         filesize = -1
@@ -629,6 +644,7 @@ def _normalise(payload: dict) -> dict:
         "status": status,
         "problems": problems,
         "modifications": modifications,
+        "warnings": warnings[:50],
     }
 
 
@@ -663,7 +679,12 @@ def _unchanged_verdict(connection, row: dict, project_id: int | None) -> int:
     stored = [item["message"] for item in connection.execute(
         "SELECT message FROM problems WHERE verdict_id = ? ORDER BY id",
         (latest["id"],)).fetchall()]
-    return int(latest["id"]) if stored == list(row["problems"]) else 0
+    if stored != list(row["problems"]):
+        return 0
+    noted = [item["message"] for item in connection.execute(
+        "SELECT message FROM warnings WHERE verdict_id = ? ORDER BY id",
+        (latest["id"],)).fetchall()]
+    return int(latest["id"]) if noted == list(row.get("warnings") or []) else 0
 
 
 def record_verdict(db_path: str | Path, payload: dict,
@@ -711,6 +732,11 @@ def _insert_verdict(connection, row: dict, project_id: int | None) -> int:
         "INSERT INTO modifications (verdict_id, action) VALUES (?, ?)",
         [(verdict_id, action) for action in row["modifications"]],
     )
+    if row.get("warnings"):
+        connection.executemany(
+            "INSERT INTO warnings (verdict_id, message) VALUES (?, ?)",
+            [(verdict_id, message) for message in row["warnings"]],
+        )
     return verdict_id
 
 
@@ -1035,6 +1061,69 @@ def totals(db_path: str | Path, project_id: int | None = None) -> dict:
     }
 
 
+def verdict_warnings(connection, verdict_id) -> list[str]:
+    """The notes stored with one verdict (none for a database from before them)."""
+    try:
+        return [item["message"] for item in connection.execute(
+            "SELECT message FROM warnings WHERE verdict_id = ? ORDER BY id",
+            (verdict_id,)).fetchall()]
+    except STORAGE_ERRORS:
+        return []
+
+
+#: How many files the dashboard's "Passed with notes" panel lists.
+NOTES_LIMIT = 20
+
+
+def _folder_of(filepath) -> str:
+    """The last two folders of a stored path: the same name in high/ and low/ is two files."""
+    parts = [part for part in re.split(r"[\\/]", str(filepath or "")) if part][:-1]
+    return "/".join(parts[-2:])
+
+
+def passed_with_notes(db_path: str | Path, limit: int = NOTES_LIMIT,
+                      project_id: int | None = None) -> list[dict]:
+    """Files whose newest verdict passed with notes (warnings), newest first.
+
+    The pixel checks (a normal map's green, a packed mask, an animated GIF) only
+    warn by default, so a file can pass and still need a look; the dashboard
+    showed failures only and these never reached it (15 Dec 2026). A file whose
+    newer verdict has no notes left is not listed: the note was dealt with."""
+    tenant = " AND v.project_id = ?" if project_id is not None else ""
+    params: tuple = (project_id,) if project_id is not None else ()
+    found: list[dict] = []
+    seen: set = set()
+    try:
+        with open_db(db_path) as connection:
+            rows = connection.execute(
+                "SELECT v.id, v.timestamp, v.received_at, v.username, v.hostname, v.filename,"
+                " v.filepath, v.metric, v.project_id FROM verdicts v"
+                " WHERE v.passed = 1" + tenant +
+                " AND EXISTS (SELECT 1 FROM warnings w WHERE w.verdict_id = v.id)"
+                " ORDER BY v.id DESC LIMIT ?", params + (limit * 5,)).fetchall()
+            for row in rows:
+                key = (_norm_path(row["filepath"]) or str(row["filename"]).lower(), row["hostname"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                newer = connection.execute(
+                    "SELECT 1 FROM verdicts WHERE filename = ? AND filepath = ? AND hostname = ?"
+                    " AND id > ?" + (" AND project_id = ?" if project_id is not None else "")
+                    + " LIMIT 1",
+                    (row["filename"], row["filepath"], row["hostname"], row["id"])
+                    + params).fetchone()
+                if newer is not None:
+                    continue
+                entry = dict(row)
+                entry["warnings"] = verdict_warnings(connection, row["id"])
+                found.append(entry)
+                if len(found) >= limit:
+                    break
+    except STORAGE_ERRORS:
+        return []
+    return found
+
+
 def wall_of_shame(db_path: str | Path, limit: int = WALL_OF_SHAME_LIMIT,
                   project_id: int | None = None, kind: str = "all") -> list[dict]:
     """The last N failures, each with every reason it broke.
@@ -1063,6 +1152,7 @@ def wall_of_shame(db_path: str | Path, limit: int = WALL_OF_SHAME_LIMIT,
             " LIMIT ?",
             params,
         ).fetchall()
+        notes = {row["id"]: verdict_warnings(connection, row["id"]) for row in rows}
     return [
         {
             "id": row["id"],
@@ -1073,6 +1163,7 @@ def wall_of_shame(db_path: str | Path, limit: int = WALL_OF_SHAME_LIMIT,
             "filepath": row["filepath"],
             "metric": row["metric"],
             "reasons": [line for line in (row["reasons"] or "").split("\n") if line],
+            "warnings": notes.get(row["id"], []),
         }
         for row in rows
     ]
@@ -1598,6 +1689,8 @@ a.asset-link { color: var(--text); text-decoration: none; border-bottom: 1px dot
 a.asset-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 nav .chips { color: var(--muted); font-size: 12px; letter-spacing: 0.02em; }
 details.textures { margin-top: 12px; } details.textures > summary { cursor: pointer; font-weight: 600; }
+details.notes { margin-top: 12px; } details.notes > summary { cursor: pointer; font-weight: 600; }
+.why.note, .why .note { color: #e0af68; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 """
 
@@ -2174,6 +2267,8 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
         shame_rows = []
         for entry in entries:
             reasons = "".join(f"<div>{_e(reason)}</div>" for reason in entry["reasons"]) or "<div>no reason recorded</div>"
+            reasons += "".join(f"<div class=\"note\">note: {_e(note)}</div>"
+                               for note in entry.get("warnings") or [])
             # With the default identity = "host" the gate sends the machine name
             # but not the user name, on purpose. "unknown (DESKTOP-1)" on every row
             # read as broken (9 Nov 2026 audit, B9): show the machine alone, and say why.
@@ -2238,6 +2333,30 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
         '<th style="width:170px">Action</th></tr></thead><tbody>'
         + "".join(passed_rows) + "</tbody></table></div>") if passed_rows else ""
 
+    # Passed, with notes: the pixel checks warn by default, so these passed the
+    # gate and would never have shown here.
+    noted = passed_with_notes(db_path, project_id=project_id)
+    noted_rows = []
+    for entry in noted:
+        notes = "".join(f"<div>{_e(note)}</div>" for note in entry["warnings"])
+        noted_rows.append(
+            "<tr>"
+            f"<td class=\"who mono\">{_e((entry.get('timestamp') or '')[:19].replace('T', ' '))}</td>"
+            f"<td class=\"name\"><a class=\"asset-link\" href=\"{_e(asset_page_href(entry))}\">"
+            f"{_e(entry['filename'])}</a><div class=\"who mono\">{_e(_folder_of(entry.get('filepath')))}"
+            f"{' &middot; ' if _folder_of(entry.get('filepath')) and entry.get('hostname') else ''}"
+            f"{_e(entry.get('hostname') or '')}</div></td>"
+            f"<td class=\"why note\">{notes}</td>"
+            f"<td class=\"act\">{_send_button(entry)}</td>"
+            "</tr>")
+    noted_html = (
+        f"<details class=\"panel notes\"{' open' if not shame else ''}><summary>Passed with notes "
+        f"<span class=\"chips\">({len(noted)})</span> &middot; the gate passed these but "
+        "something is worth a look (a normal map's green, a packed mask, an animated GIF)</summary>"
+        "<table><thead><tr><th style=\"width:150px\">When</th><th style=\"width:290px\">Asset</th>"
+        "<th>Notes</th><th style=\"width:170px\">Action</th></tr></thead><tbody>"
+        + "".join(noted_rows) + "</tbody></table></details>") if noted_rows else ""
+
     if tops:
         peak = max(count for _, count in tops) or 1
         bars = "".join(
@@ -2291,11 +2410,13 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
     <div class="card"><div class="k">Failed</div><div class="v bad">{stats['failed']:,}</div></div>
     <div class="card"><div class="k">Pass rate</div><div class="v {rate_class}">{rate}%</div></div>
     <div class="card"><div class="k">Healed (opt-in)</div><div class="v">{stats['healed']:,}</div></div>
+    <div class="card"><div class="k">Passed with notes</div><div class="v{' accent' if noted else ''}">{len(noted):,}{'+' if len(noted) >= NOTES_LIMIT else ''}</div></div>
     <div class="card"><div class="k">Workstations</div><div class="v">{stats['hosts']:,}</div></div>
   </div>
 
   <h2>Recent failures - last {min(len(shame), WALL_OF_SHAME_LIMIT)}</h2><span class='sub' style='margin-left:10px;font-weight:400'><a href='/audit/full'>all verdicts</a>  <a href='/audit/passes'>all passes</a></span>
   {shame_html}
+{noted_html}
 {passed_html}
 
   <h2>Top bottlenecks</h2>
@@ -4688,6 +4809,7 @@ def asset_history(db_path: str | Path, filepath: str = "", filename: str = "",
                 row["problems"] = [item["message"] for item in connection.execute(
                     "SELECT message FROM problems WHERE verdict_id = ? ORDER BY id",
                     (row["id"],)).fetchall()]
+                row["warnings"] = verdict_warnings(connection, row["id"])
     except STORAGE_ERRORS:
         return []
     return rows
@@ -4788,8 +4910,11 @@ def render_asset_page(*, filepath: str, filename: str, history: list[dict],
         f"<td class='when'>{_e(_when(entry.get('received_at')))}</td>"
         f"<td>{badge(entry)}</td>"
         f"<td class='mono'>{_e(entry.get('metric') or '')}</td>"
-        "<td>" + ("<ul>" + "".join(f"<li>{_e(line)}</li>" for line in entry["problems"]) + "</ul>"
-                  if entry["problems"] else "<span class='sub'>no rule broken</span>") + "</td>"
+        "<td>" + ("<ul>" + "".join(f"<li>{_e(line)}</li>" for line in entry["problems"])
+                  + "".join(f"<li class='note'>note: {_e(line)}</li>" for line in entry.get("warnings") or [])
+                  + "</ul>"
+                  if entry["problems"] or entry.get("warnings")
+                  else "<span class='sub'>no rule broken</span>") + "</td>"
         f"<td class='sub'>{_e(entry.get('username') or entry.get('hostname') or '')}</td>"
         "</tr>" for entry in history)
     history_html = (
@@ -4800,6 +4925,8 @@ def render_asset_page(*, filepath: str, filename: str, history: list[dict],
 
     check = workstation.get("check") or {}
     texture_rows = []
+    carried = {Path(str(item)).name.lower() for item in (ws_asset.get("carried") or [])} if ws_asset else set()
+    carried_from = ws_asset.get("carried_from") if ws_asset else None
     if check.get("checked"):
         for item in [{"name": ws_asset.get("filename") or name, "status": check.get("status"),
                       "problems": check.get("problems") or [], "warnings": check.get("warnings") or [],
@@ -4808,8 +4935,10 @@ def render_asset_page(*, filepath: str, filename: str, history: list[dict],
                 "".join(f"<li class='note'>{_e(line)}</li>" for line in item["warnings"])
             kind = "the model" if item.get("main") and not is_texture_name(item["name"]) \
                 else texture_map_kind(item["name"])
+            from_before = (f" <span class='sub'>(carried from v{_e(carried_from)})</span>"
+                           if not item.get("main") and Path(str(item["name"])).name.lower() in carried else "")
             texture_rows.append(
-                f"<tr><td>{_e(item['name'])}</td><td>{_e(kind)}</td>"
+                f"<tr><td>{_e(item['name'])}{from_before}</td><td>{_e(kind)}</td>"
                 f"<td>{badge({'status': item['status'], 'passed': item['status'] in ('PASSED', 'HEALED')})}"
                 f" <span class='sub mono'>{_e(item.get('metric') or '')}</span></td>"
                 f"<td>{'<ul>' + said + '</ul>' if said else '<span class=sub>nothing to say</span>'}</td></tr>")

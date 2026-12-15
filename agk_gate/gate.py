@@ -28,9 +28,9 @@ from agk_gate.readers import (
     FBX_COLLISION_PREFIXES, _fbx_reference_target, FBX_SUFFIXES, gltf_triangle_counts,
     gltf_undecodable_compression, gltf_uses_draco, HULL_CONCAVITY_TOLERANCE, hull_shape,
     is_power_of_two, lightmap_facts, lod_chains_by_name, max_bone_influences, measure_texture,
-    mesh_facts, mesh_name_problem, _name_list, obj_colour_source, _ordinal, _percent,
+    mesh_facts, mesh_name_problem, mesh_size, _metres, _name_list, obj_colour_source, _ordinal, _percent,
     _primitive_triangles, read_accessor, read_fbx, read_gltf_document, skeleton_facts,
-    texture_name_problem, usd_summary,
+    size_problem, texture_name_problem, usd_summary,
 )
 from agk_gate.usd import USD_SUFFIXES
 
@@ -38,6 +38,9 @@ from agk_gate.usd import USD_SUFFIXES
 # --- #
 # The gate itself
 # --- #
+
+#: Sizes no real asset has, in metres (largest side): a note when no [mesh] size is set.
+ABSURD_SIZE = (0.001, 10000.0)
 
 # --- #
 # Reference & hierarchy auditing
@@ -192,13 +195,42 @@ def escaping_references(path: Path, root: Optional[Path]) -> list[tuple[str, Pat
     return escaping
 
 
-def orphaned_files(root: Path, scope=None) -> list[Path]:
+#: An empty file with this name marks its folder (and everything under it) as a
+#: texture library: textures there are for picking, not orphans (15 Dec 2026).
+LIBRARY_MARKER = ".agklibrary"
+
+
+def library_folder(path: Path, root: Path, libraries=()) -> Optional[Path]:
+    """The library folder a file is in, or None.
+
+    A library is a folder named by a ``[filters] libraries`` glob (relative to
+    ``root``) or one holding an ``.agklibrary`` file, at the file's folder or
+    any folder above it up to ``root``."""
+    from agk_gate.scope import glob_matches
+    root = Path(root)
+    try:
+        relative = Path(path).relative_to(root)
+    except ValueError:
+        return None
+    parts = relative.parts[:-1]
+    for depth in range(len(parts) + 1):
+        folder = root.joinpath(*parts[:depth])
+        if (folder / LIBRARY_MARKER).is_file():
+            return folder
+        if depth and any(glob_matches(pattern, "/".join(parts[:depth])) for pattern in libraries):
+            return folder
+    return None
+
+
+def orphaned_files(root: Path, scope=None, libraries=(), in_library: Optional[list] = None) -> list[Path]:
     """Texture files in the repository that no mesh references.
 
     Repository-level, not per-asset: an orphan is only visible when you compare
     every asset against every texture on disk. With a ``scope`` (agk_gate.scope),
     only textures it keeps are reported; meshes everywhere still count as
     references, so a texture used from a left-out folder is not an orphan.
+    Textures in a library (``libraries`` globs, or an ``.agklibrary`` file) are
+    not orphans; they are appended to ``in_library`` when a list is given.
     """
     root = Path(root)
     on_disk = walk_files(root)
@@ -218,10 +250,15 @@ def orphaned_files(root: Path, scope=None) -> list[Path]:
         if scope is not None and scope.reason(candidate):
             continue
         try:
-            if candidate.resolve() not in referenced:
-                orphans.append(candidate)
+            if candidate.resolve() in referenced:
+                continue
         except OSError:          # pragma: no cover
             continue
+        if library_folder(candidate, root, libraries) is not None:
+            if in_library is not None:
+                in_library.append(candidate)
+            continue
+        orphans.append(candidate)
     return sorted(orphans)
 
 
@@ -1186,6 +1223,33 @@ class Gatekeeper:
                             warnings.append(f"{facts['without_uv']} mesh(es) without UVs are "
                                             "not in the texel density")
 
+        # Real-world size (15 Dec 2026): the largest side of the placed model in
+        # metres, against [mesh] size (per category in [tags.<name>]); without a
+        # range, only a size no real asset has (under 1 mm, over 10 km) is noted.
+        ranged = bool(self.budget.size_min or self.budget.size_max)
+        if ranged or self.budget.size_check != "off":
+            try:
+                dims, said = mesh_size(path, self.budget.mesh_units)
+            except Exception as exc:          # a measurement must never break the verdict
+                if ranged:
+                    warnings.append(f"real-world size not measured ({exc})")
+            else:
+                largest = max(dims) if dims else 0.0
+                if largest > 0:
+                    stats.append(("size_mm", int(round(largest * 1000))))
+                    if ranged:
+                        metrics.append(_metres(largest))
+                        problem = size_problem(dims, self.budget.size_min, self.budget.size_max, said)
+                        if problem:
+                            problems.append(problem)
+                    elif self.budget.size_check == "warn":
+                        absurd = size_problem(dims, ABSURD_SIZE[0], ABSURD_SIZE[1], said,
+                                              limits="what any real asset measures "
+                                                     "(1 mm to 10 km)")
+                        if absurd:
+                            warnings.append(f"{absurd}; the unit is almost certainly wrong "
+                                            "(set [mesh] size for this kind of asset)")
+
         # Broken references are unconditional when enabled: a .gltf pointing at a
         # texture nobody shipped fails to load in every engine, on every platform.
         if self.budget.check_references:
@@ -1345,6 +1409,9 @@ class Gatekeeper:
         layout = texture_checks.packed_layout(path)
         if layout and self.budget.mask_check != "off":
             found.append((self.budget.mask_check, texture_checks.mask_findings(path, layout)))
+        note = texture_checks.engine_map_note(path, self.budget)
+        if note and self.budget.mask_check != "off":
+            found.append(("warn", [note]))            # a name, not the pixels: never a failure
         return found
 
     def _is_pbr(self, path: Path) -> bool:

@@ -125,6 +125,17 @@ output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12p
   background: repeating-conic-gradient(#2a3140 0 25%, #1c222c 0 50%) 0 0 / 16px 16px;
   border: 1px solid var(--line); }
 .texture-caption { color: var(--muted); font-size: 12px; text-align: center; }
+/* Texture previewer (15 Dec 2026): Image / Tiled / Channels / Sphere. */
+.texture-modes { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.texture-tiled[hidden], .texture-channels[hidden], .sphere-bar[hidden], .texture-view img[hidden] { display: none; }
+.texture-tiled { width: min(100%, calc(100% - 80px)); aspect-ratio: 1 / 1; max-height: calc(100% - 80px);
+  background-repeat: repeat; border: 1px solid var(--line); image-rendering: auto; }
+.texture-channels { max-width: 100%; max-height: calc(100% - 80px); border: 1px solid var(--line); }
+.sphere-bar { position: absolute; left: 12px; right: 12px; top: 12px; z-index: 3; display: flex;
+  gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted);
+  padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(13,16,22,.85); }
+.sphere-bar #sphere-maps { flex: 1 1 220px; }
+.sphere-repeat { display: inline-flex; gap: 4px; align-items: center; }
 .readout { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 8px 14px;
   font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
   display: flex; gap: 18px; flex-wrap: wrap; background: #10151d; }
@@ -257,6 +268,7 @@ body.rules-open { --rail: 430px; }
 .verdict-trust { margin-top: 6px; color: var(--warn); font-size: 11px; }
 .verdict-healed { margin-top: 6px; font-size: 11px; color: var(--muted); }
 .verdict-healed a { color: inherit; }
+.verdict-carried { margin-top: 6px; font-size: 11px; color: var(--muted); }
 .heal-result { margin-top: 8px; font-size: 12px; line-height: 1.45; }
 .heal-result ul { margin: 4px 0 6px 18px; padding: 0; }
 .heal-result .error { color: var(--warn); }

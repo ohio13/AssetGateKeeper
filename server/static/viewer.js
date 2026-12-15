@@ -23,6 +23,9 @@ const state = {
   collision: true,
   token: localStorage.getItem("aw_token") || "",
   sceneObjects: { model: null, collision: null, ghost: null },
+  textureMode: "image",      // the texture previewer's view: image, tiled, channels, sphere
+  sphereRepeat: 1,
+  sphereUrls: [],            // blob: URLs of the maps on the sphere, revoked when it goes
   compare: null,        // null | "overlay" | "side": the previous version on screen
   viewMode: "textured", // textured | geometry | uv | texel (W4)
   normals: false,       // normals drawn as short lines
@@ -238,6 +241,243 @@ function hideTexture() {
   const image = $("texture-img");
   if (image.src && image.src.startsWith("blob:")) URL.revokeObjectURL(image.src);
   image.removeAttribute("src");
+  $("texture-tiled").style.backgroundImage = "";
+  $("sphere-bar").hidden = true;
+  for (const url of state.sphereUrls || []) URL.revokeObjectURL(url);
+  state.sphereUrls = [];
+}
+
+/* - texture previewer (15 Dec 2026)
+ * A texture dropped on its own was shown as a flat picture only. Four views now:
+ * Image; Tiled (3 x 3, so a seam or a spot that repeats shows); Channels (red,
+ * green, blue and alpha one at a time, named for a packed mask); Sphere (lit, in
+ * three.js, with the other maps of the same set found in the library by name:
+ * T_Rock_BaseColor + T_Rock_Normal + T_Rock_ORM). Nothing is stored or changed. */
+
+// Map words, longest first so "_BaseColor" wins over "_Color" and "_ORM" over "_M".
+const TEXTURE_MAP_WORDS = [
+  ["occlusionroughnessmetallic", "orm"], ["metallicsmoothness", "metallicSmoothness"],
+  ["ambientocclusion", "ao"], ["metallicroughness", "metallicRoughness"],
+  ["displacement", "height"], ["basecolor", "base"], ["base_color", "base"], ["roughness", "roughness"],
+  ["normalmap", "normal"], ["metalness", "metallic"], ["occlusion", "ao"], ["emissive", "emissive"],
+  ["emission", "emissive"], ["metallic", "metallic"], ["diffuse", "base"], ["opacity", "alpha"],
+  ["maskmap", "maskMap"], ["albedo", "base"], ["normal", "normal"], ["height", "height"],
+  ["colour", "base"], ["color", "base"], ["rough", "roughness"], ["metal", "metallic"],
+  ["alpha", "alpha"], ["diff", "base"], ["disp", "height"], ["aorm", "orm"], ["orm", "orm"],
+  ["arm", "orm"], ["rma", "rma"], ["mra", "mra"], ["nrm", "normal"], ["nor", "normal"],
+  ["col", "base"], ["bc", "base"], ["ao", "ao"], ["d", "base"], ["n", "normal"], ["r", "roughness"],
+  ["m", "metallic"], ["e", "emissive"], ["a", "alpha"], ["o", "ao"], ["h", "height"],
+];
+// What each channel of a packed map holds.
+const PACKED_CHANNELS = {
+  orm: ["occlusion", "roughness", "metallic", ""], rma: ["roughness", "metallic", "occlusion", ""],
+  mra: ["metallic", "roughness", "occlusion", ""], maskMap: ["metallic", "occlusion", "detail mask", "smoothness"],
+  metallicSmoothness: ["metallic", "", "", "smoothness"], metallicRoughness: ["", "roughness", "metallic", ""],
+};
+
+/* {kind, set, convention} for a texture's file name: which map it is, the name
+ * of its set (T_Rock), and the green a normal map's name claims. */
+function textureMap(filename) {
+  let stem = String(filename || "").replace(/\.[^.]+$/, "");
+  stem = stem.replace(/[_-]\d+k?$/i, "");                 // _4k, _02
+  const lower = stem.toLowerCase();
+  for (const [word, kind] of TEXTURE_MAP_WORDS) {
+    const pattern = new RegExp(`(?:^|[_\\-. ])${word.replace("_", "[_\\-]?")}`
+      + (kind === "normal" ? "(?:[_\\-]?(gl|ogl|opengl|dx|directx))?" : "") + "$");
+    const found = lower.match(pattern);
+    if (!found) continue;
+    const tag = (found[1] || "").toLowerCase();
+    return { kind, set: lower.slice(0, found.index),
+             convention: ["dx", "directx"].includes(tag) ? "directx" : tag ? "opengl" : "" };
+  }
+  return { kind: "", set: lower, convention: "" };
+}
+
+/* The textures in the library that belong to the same set, by kind; the
+ * selected one first. */
+function textureSet(asset) {
+  const mine = textureMap(asset.filename);
+  const set = { [mine.kind || "base"]: { asset, convention: mine.convention } };
+  if (!mine.set) return set;
+  for (const other of state.assets || []) {
+    if (other.kind !== "texture" || other.id === asset.id) continue;
+    const map = textureMap(other.filename);
+    if (map.set !== mine.set || !map.kind || set[map.kind]) continue;
+    set[map.kind] = { asset: other, convention: map.convention };
+  }
+  return set;
+}
+
+function setTextureMode(mode) {
+  const asset = state.asset;
+  if (!asset || asset.kind !== "texture" && previewType(asset) !== "image") return;
+  state.textureMode = mode;
+  for (const button of document.querySelectorAll("[data-texture-mode]")) {
+    button.classList.toggle("active", button.dataset.textureMode === mode);
+  }
+  const image = $("texture-img");
+  $("texture-tiled").hidden = mode !== "tiled";
+  $("texture-channels").hidden = mode !== "channels";
+  image.hidden = mode !== "image";
+  if (mode === "tiled") {
+    $("texture-tiled").style.backgroundImage = `url("${image.src}")`;
+    $("texture-tiled").style.backgroundSize = "33.333% 33.333%";
+  } else if (mode === "channels") {
+    drawChannels(image, textureMap(asset.filename).kind);
+  } else if (mode === "sphere") {
+    showSphere(asset).catch((error) => {
+      setStatus(`the sphere could not be shown: ${error.message}`, true);
+      setTextureMode("image");
+    });
+  }
+}
+
+/* Red, green, blue and alpha side by side as grey, named for a packed map. */
+function drawChannels(image, kind) {
+  // Drawn off screen and shown as an image: a <canvas> in the viewport would be
+  // taken for the 3D view's own.
+  const canvas = document.createElement("canvas");
+  if (!image.naturalWidth) return;
+  const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const source = document.createElement("canvas");
+  source.width = width;
+  source.height = height;
+  const sourceContext = source.getContext("2d", { willReadFrequently: true });
+  sourceContext.drawImage(image, 0, 0, width, height);
+  const pixels = sourceContext.getImageData(0, 0, width, height).data;
+  // Labels scale with the panels, so they stay readable when the sheet is shrunk to fit.
+  const fontSize = Math.max(13, Math.round(width / 18));
+  const label = fontSize + 10;
+  const gap = 8;
+  canvas.width = width * 2 + gap;
+  canvas.height = (height + label) * 2 + gap;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#0d1016";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const roles = PACKED_CHANNELS[kind] || ["", "", "", ""];
+  let opaque = true;
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) { opaque = false; break; }
+  ["red", "green", "blue", "alpha"].forEach((name, channel) => {
+    const panel = context.createImageData(width, height);
+    for (let i = 0; i < pixels.length; i += 4) {
+      const value = pixels[i + channel];
+      panel.data[i] = panel.data[i + 1] = panel.data[i + 2] = value;
+      panel.data[i + 3] = 255;
+    }
+    const x = (channel % 2) * (width + gap);
+    const y = Math.floor(channel / 2) * (height + label + gap);
+    context.putImageData(panel, x, y + label);
+    context.fillStyle = "#c0c8d8";
+    context.font = `${fontSize}px system-ui, sans-serif`;
+    const role = channel === 3 && opaque ? "empty (opaque)" : roles[channel];
+    context.fillText(`${name}${role ? ` - ${role}` : ""}`, x + 4, y + fontSize + 2);
+  });
+  $("texture-channels").src = canvas.toDataURL("image/png");
+}
+
+/* The selected texture and the rest of its set on a lit sphere. */
+async function showSphere(asset) {
+  const set = textureSet(asset);
+  const loader = new THREE.TextureLoader();
+  const load = async (entry, colour) => {
+    const blob = await (await api(`/api/assets/${entry.asset.id}/preview`)).blob();
+    const url = URL.createObjectURL(blob);
+    state.sphereUrls.push(url);
+    const texture = await loader.loadAsync(url);
+    texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return texture;
+  };
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0 });
+  const used = [];
+  const skipped = [];
+  const KIND_WORDS = { base: "base colour", ao: "occlusion", roughness: "roughness", metallic: "metallic",
+                       emissive: "emissive", alpha: "opacity" };
+  for (const [kind, entry] of Object.entries(set)) {
+    const name = entry.asset.filename;
+    if (set.orm && ["roughness", "metallic", "ao"].includes(kind)) {
+      skipped.push(`${name} (the ORM holds it)`);
+      continue;
+    }
+    if (kind === "base") {
+      material.map = await load(entry, true);
+    } else if (kind === "normal") {
+      material.normalMap = await load(entry, false);
+      // three.js reads OpenGL (green up); a DirectX map has its green flipped.
+      material.normalScale = new THREE.Vector2(1, entry.convention === "directx" ? -1 : 1);
+      used.push(`${name} (normal, ${entry.convention === "directx" ? "DirectX" : "OpenGL"})`);
+      continue;
+    } else if (kind === "orm") {
+      // three.js packs the same way: occlusion red, roughness green, metallic blue.
+      const texture = await load(entry, false);
+      material.aoMap = material.roughnessMap = material.metalnessMap = texture;
+      material.roughness = 1;
+      material.metalness = 1;
+    } else if (kind === "roughness") {
+      material.roughnessMap = await load(entry, false);
+      material.roughness = 1;
+    } else if (kind === "metallic") {
+      material.metalnessMap = await load(entry, false);
+      material.metalness = 1;
+    } else if (kind === "ao") {
+      material.aoMap = await load(entry, false);
+    } else if (kind === "emissive") {
+      material.emissiveMap = await load(entry, true);
+      material.emissive = new THREE.Color(0xffffff);
+    } else if (kind === "alpha") {
+      material.alphaMap = await load(entry, false);
+      material.transparent = true;
+    } else {
+      skipped.push(`${name} (${kind === "height" ? "height: not drawn" : "packed another way: not drawn"})`);
+      continue;
+    }
+    used.push(`${name} (${kind === "orm" ? "occlusion, roughness, metallic" : KIND_WORDS[kind] || kind})`);
+  }
+  if (!state.asset || state.asset.id !== asset.id || state.textureMode !== "sphere") {
+    material.dispose();
+    return;
+  }
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), material);
+  sphere.name = "texture sphere";
+  disposeObject(state.sceneObjects.model);
+  state.sceneObjects.model = sphere;
+  scene.add(sphere);
+  setSphereRepeat(state.sphereRepeat || 1);
+  frameObject(sphere);
+  $("texture-view").hidden = true;
+  $("sphere-maps").textContent = `On the sphere: ${used.join(", ")}`
+    + (skipped.length ? `. Not shown: ${skipped.join(", ")}` : "")
+    + (Object.keys(set).length === 1 ? ". Other maps of the set are used when they are in the library with the same name." : "");
+  $("sphere-bar").hidden = false;
+}
+
+function setSphereRepeat(count) {
+  state.sphereRepeat = count;
+  for (const button of document.querySelectorAll("[data-sphere-repeat]")) {
+    button.classList.toggle("active", Number(button.dataset.sphereRepeat) === count);
+  }
+  const sphere = state.sceneObjects.model;
+  if (!sphere || sphere.name !== "texture sphere") return;
+  const material = sphere.material;
+  // A sphere's U goes round twice as far as its V: repeat twice as often across
+  // so a square texture keeps its proportions.
+  for (const key of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap", "alphaMap"]) {
+    if (material[key]) material[key].repeat.set(count * 2, count);
+  }
+}
+
+function leaveSphere() {
+  const sphere = state.sceneObjects.model;
+  if (sphere && sphere.name === "texture sphere") {
+    disposeObject(sphere);
+    state.sceneObjects.model = null;
+  }
+  $("sphere-bar").hidden = true;
+  $("texture-view").hidden = false;
+  setTextureMode("image");
 }
 
 async function showTexture(asset) {
@@ -245,10 +485,20 @@ async function showTexture(asset) {
   if (!state.asset || state.asset.id !== asset.id) return;
   hideTexture();
   $("texture-img").src = URL.createObjectURL(blob);
+  const set = textureSet(asset);
+  const others = Object.values(set).filter((entry) => entry.asset.id !== asset.id).length;
   $("texture-caption").textContent = [asset.analyse_note || "texture",
-    asset.preview && asset.preview.converted ? asset.preview.warning : ""].filter(Boolean).join(" - ");
+    asset.preview && asset.preview.converted ? asset.preview.warning : "",
+    others ? `${others} more map${others === 1 ? "" : "s"} of this set in the library (see Sphere)` : ""]
+    .filter(Boolean).join(" - ");
   $("texture-view").hidden = false;
   $("viewport-hint").style.display = "none";
+  await new Promise((resolve) => {
+    const image = $("texture-img");
+    if (image.complete) resolve();
+    else { image.onload = resolve; image.onerror = resolve; }
+  });
+  setTextureMode("image");
 }
 
 function showHint(title, body) {
@@ -1904,11 +2154,17 @@ async function uploadFiles(files) {
   };
   const attachMissing = async (asset) => {
     // Repeat: an .mtl that arrives names textures of its own.
+    const sent = new Set();
     for (let round = 0; round < 4 && asset; round += 1) {
-      const wanted = (asset.missing || []).map((uri) => [uri, take(baseName(uri))])
+      // Missing files, and files carried from the version before: a newer copy
+      // dropped with the model replaces the carried one.
+      const wanted = [...(asset.missing || []), ...(asset.carried || [])]
+        .filter((uri) => !sent.has(uri))
+        .map((uri) => [uri, take(baseName(uri))])
         .filter(([, file]) => file);
       if (!wanted.length) break;
       for (const [uri, file] of wanted) {
+        sent.add(uri);
         $("status").textContent = `adding ${file.name} to ${asset.filename}`;
         try {
           asset = await uploadSidecar(asset.id, file, uri.includes(":") ? file.name : uri);
@@ -1922,7 +2178,7 @@ async function uploadFiles(files) {
   };
 
   // 1. Files that are waiting on the selected asset.
-  if (state.asset && (state.asset.missing || []).length) {
+  if (state.asset && ((state.asset.missing || []).length || (state.asset.carried || []).length)) {
     state.asset = await attachMissing(state.asset) || state.asset;
   }
   // 2. "rock_LOD1.fbx" is LOD1 of the asset named rock.* - the selected one if
@@ -1982,6 +2238,13 @@ async function uploadFiles(files) {
 
 /* - wiring */
 
+for (const button of document.querySelectorAll("[data-texture-mode]")) {
+  button.addEventListener("click", () => setTextureMode(button.dataset.textureMode));
+}
+for (const button of document.querySelectorAll("[data-sphere-repeat]")) {
+  button.addEventListener("click", () => setSphereRepeat(Number(button.dataset.sphereRepeat)));
+}
+$("sphere-back").addEventListener("click", () => leaveSphere());
 $("lod-generate").addEventListener("click", () => { generateLods(); });
 $("bake-run").addEventListener("click", () => { bakePolypaint(); });
 $("lod-cancel").addEventListener("click", () => { cancelLodJob(); });
@@ -2462,6 +2725,10 @@ function showVerdict(assetOrId) {
       ? `<div class="verdict-healed">Fixed copy of <a href="?asset=${encodeURIComponent(asset.healed_from)}" `
         + `data-asset="${escapeHtml(asset.healed_from)}">#${escapeHtml(asset.healed_from)}</a>, `
         + `verified by the gate: ${escapeHtml(asset.heal_notes || "")}</div>` : "")
+    + ((asset.carried || []).length
+      ? `<div class="verdict-carried">Carried from v${escapeHtml(asset.carried_from || "?")}`
+        + ` (not sent with this version): ${(asset.carried || []).map(escapeHtml).join(", ")}.`
+        + " Drop a newer file with the same name on this asset to replace it.</div>" : "")
     + (asset.provenance_auth === "open"
       ? '<div class="verdict-trust">Not authenticated: this workstation was open to the network '
         + "with no token when it arrived, so anyone could have sent it.</div>" : "");

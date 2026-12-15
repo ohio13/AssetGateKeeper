@@ -221,10 +221,14 @@
     <h2 id="categories">Categories <span class="help">([tags.*] — a folder or filename prefix)</span></h2>
     <p class="help">A budget for part of the project: an asset in a folder with this
     name (at any depth), or whose name starts with it, gets these numbers instead of
-    the defaults above. Boss, enemy and player folders are the usual three.</p>
+    the defaults above. Boss, enemy and player folders are the usual three.
+    <strong>Size</strong> is how big a thing of this kind is in the real world: the
+    model's largest side, in metres (a door 1.8 to 3, a crate 0.3 to 2). A model 100
+    times too big was exported in the wrong unit, and the check says so. Leave it
+    empty to skip it.</p>
     <table class="tags">
       <thead>
-        <tr><th>Tag</th><th class="num">Max polygons</th><th></th></tr>
+        <tr><th>Tag</th><th class="num">Max polygons</th><th class="num">Size (m)</th><th></th></tr>
       </thead>
       <tbody id="tags"></tbody>
     </table>

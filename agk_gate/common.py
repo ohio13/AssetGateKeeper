@@ -113,10 +113,30 @@ DEFAULT_TEXTURE_SUFFIXES: tuple[str, ...] = (
     "_Albedo", "_BaseColor", "_Diffuse", "_Color",
     "_Normal", "_Roughness", "_Metallic", "_Metalness",
     "_ORM", "_ARM", "_MetallicRoughness", "_OcclusionRoughnessMetallic",
+    "_MetallicSmoothness", "_MaskMap", "_Smoothness",
     "_AO", "_AmbientOcclusion", "_Occlusion",
-    "_Emissive", "_Emission", "_Height", "_Displacement",
-    "_Opacity", "_Alpha", "_Mask", "_Specular", "_Gloss",
+    "_Emissive", "_Emission", "_Height", "_Displacement", "_Bump",
+    "_Opacity", "_Alpha", "_Mask", "_Specular", "_Gloss", "_Glossiness",
+    "_diff", "_nor", "_rough", "_arm", "_disp", "_spec", "_metal",
     "_D", "_N", "_R", "_M")
+
+#: The words every engine's artists use for the common maps, whatever the
+#: engine's own style (15 Dec 2026). Epic's naming page asks for T_ and a
+#: descriptor and leaves the descriptor free; Unity and Godot name none. A
+#: Substance or Quixel export (_BaseColor, _AO, _Height) is right in all of
+#: them, so each engine preset accepts these on top of its own short forms.
+COMMON_MAP_WORDS: tuple[str, ...] = (
+    "_BaseColor", "_Albedo", "_Diffuse", "_Normal", "_Roughness", "_Metallic", "_Metalness",
+    "_AO", "_AmbientOcclusion", "_Occlusion", "_Height", "_Displacement", "_Bump",
+    "_Emissive", "_Emission", "_Opacity", "_Alpha", "_Mask", "_Specular",
+    # Poly Haven's short names (CC0 library, Blender's default PBR naming).
+    "_diff", "_nor", "_rough", "_arm", "_disp", "_spec", "_metal")
+
+#: What a normal map's name may add to say which way its green points
+#: (``T_Rock_Normal_DX``, ``T_Rock_nor_gl``): accepted after a normal-map
+#: suffix by the naming check, and read by the pixel check.
+NORMAL_CONVENTION_TAGS: tuple[str, ...] = ("gl", "ogl", "opengl", "dx", "directx")
+NORMAL_WORDS: frozenset = frozenset({"normal", "normalmap", "nrm", "nor", "n"})
 
 #: Ready-made naming conventions for [naming] preset. Each is complete on its
 #: own: texture prefixes, texture suffixes and mesh prefixes. Choose several
@@ -128,16 +148,19 @@ NAMING_PRESETS: dict[str, dict[str, tuple[str, ...]]] = {
     # SM_ static and SK_ skeletal meshes.
     "unreal": {"texture_prefixes": ("T_",),
                "texture_suffixes": ("_D", "_N", "_R", "_M", "_A", "_O", "_B", "_E", "_S", "_H",
-                                    "_ORM", "_MRA", "_ARM", "_RMA", "_Mask", "_BaseColor",
-                                    "_Normal", "_Roughness", "_Metallic", "_Emissive"),
+                                    "_BC", "_ORM", "_MRA", "_ARM", "_RMA", "_AORM")
+                                   + COMMON_MAP_WORDS,
                "mesh_prefixes": ("SM_", "SK_")},
-    # Unity's Standard / URP / HDRP map names.
-    "unity": {"texture_suffixes": ("_Albedo", "_AlbedoTransparency", "_BaseMap", "_MetallicSmoothness",
-                                   "_MaskMap", "_Smoothness", "_Normal", "_Occlusion", "_Emission",
-                                   "_Height", "_DetailMask", "_Mask", "_Specular")},
+    # Unity's Standard / URP / HDRP map names (_BaseMap URP, _BaseColorMap and
+    # _MaskMap HDRP). Unity's Lit shaders read smoothness, not roughness: a
+    # _Roughness or _ORM name passes but carries a note (texture_checks).
+    "unity": {"texture_suffixes": ("_Albedo", "_AlbedoTransparency", "_BaseMap", "_BaseColorMap",
+                                   "_MetallicSmoothness", "_MaskMap", "_Smoothness", "_NormalMap",
+                                   "_DetailMask", "_ORM", "_ARM") + COMMON_MAP_WORDS},
     # The glTF material slots, as Khronos samples and Blender's exporter name them.
     "gltf": {"texture_suffixes": ("_baseColor", "_metallicRoughness", "_normal", "_occlusion",
-                                  "_emissive", "_ORM", "_transmission", "_clearcoat", "_sheen")},
+                                  "_emissive", "_ORM", "_transmission", "_clearcoat", "_sheen")
+                                 + COMMON_MAP_WORDS},
     # Adobe Substance 3D Painter's export presets.
     "substance": {"texture_suffixes": ("_BaseColor", "_Base_Color", "_Normal", "_Roughness",
                                        "_Metallic", "_Height", "_Emissive", "_AO", "_AmbientOcclusion",
@@ -145,8 +168,16 @@ NAMING_PRESETS: dict[str, dict[str, tuple[str, ...]]] = {
                                        "_Specular", "_Glossiness")},
     # Godot's StandardMaterial3D map names.
     "godot": {"texture_suffixes": ("_albedo", "_normal", "_roughness", "_metallic", "_ao",
-                                   "_emission", "_orm", "_height")},
+                                   "_emission", "_orm", "_height") + COMMON_MAP_WORDS},
 }
+for _preset in NAMING_PRESETS.values():
+    # One entry per suffix, the engine's own spelling first (case is ignored when matching).
+    _seen: set = set()
+    _preset["texture_suffixes"] = tuple(
+        item for item in _preset.get("texture_suffixes", ())
+        if not (item.lower() in _seen or _seen.add(item.lower())))
+del _preset, _seen
+
 #: The decoder format each texture extension must actually contain.
 TEXTURE_FORMATS = {".png": "PNG", ".tga": "TGA", ".jpg": "JPEG", ".jpeg": "JPEG",
                    ".jfif": "JPEG", ".jpe": "JPEG", ".tif": "TIFF", ".tiff": "TIFF",
