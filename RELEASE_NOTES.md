@@ -1,5 +1,14 @@
 # Unreleased (on `main`)
 
+* **Today's platforms, several at once (23 Dec).** New presets: PS5 / Xbox Series,
+  Switch 2, Steam Deck, Quest 2 and Quest 3 apart, three phone tiers, web and web
+  banner. `--targets ps5,switch2,quest3`, `targets = [...]` or the boxes on the
+  Rules page check each asset against all of them in one run; a failure names the
+  platforms it is too much for, and the result the ones it fits. New rule
+  `[mesh] max_download_mb`: what a browser has to fetch. The wizard writes
+  `targets` when you pick more than one platform. `vr` still works (Quest 2's
+  numbers).
+
 * **Textures are judged by the material that uses them (23 Dec).** The checks on
   normal maps, packed masks and base colour used to go by a file's name, and saw
   nothing of a texture packed in the model. The gate now reads the materials of

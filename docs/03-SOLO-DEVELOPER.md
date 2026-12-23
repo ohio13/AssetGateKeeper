@@ -33,10 +33,29 @@ asset-gatekeeper --list-presets
 | `wii` | 5,000 / 2,000 | 512 | 3 | yes | no |
 | `xbox` | 9,000 / 3,000 | 1,024 | 4 | yes | no |
 | `ps3` | 20,000 / 8,000 | 1,024 | 4 | no | no |
-| `vr` | 15,000 / 3,000 | 2,048 | 2 | yes | yes |
+| `phone-low` | 6,000 / 1,500 | 512 | 1 | yes | yes |
+| `phone` | 15,000 / 4,000 | 1,024 | 2 | yes | yes |
+| `phone-high` | 35,000 / 9,000 | 2,048 | 3 | yes | yes |
+| `quest2` | 15,000 / 3,000 | 2,048 | 2 | yes | yes |
+| `quest3` | 26,000 / 5,000 | 2,048 | 3 | yes | yes |
 | `switch` | 20,000 / 5,000 | 1,024 | 4 | no | yes |
+| `switch2` | 60,000 / 15,000 | 2,048 | 6 | no | yes |
+| `steamdeck` | 70,000 / 18,000 | 2,048 | 6 | no | yes |
 | `midrange` | 50,000 / 10,000 | 2,048 | 6 | no | yes |
+| `ps5` (and Xbox Series) | 150,000 / 40,000 | 4,096 | 8 | no | yes |
 | `pc` | 120,000 / 30,000 | 4,096 | 8 | no | yes |
+| `web` (one model, or AR) | 150,000 / 40,000, 3 MB | 2,048 | 19 | no | yes |
+| `web-ad` (banner, many models) | 30,000 / 10,000, 500 KB | 512 | 4 | no | yes |
+
+Only `web`, `web-ad` and the frame totals behind the Quest numbers are published
+limits (Khronos, Meta). No console maker publishes a number per asset, so the rest
+are starting points: change them to what your game can draw.
+
+Shipping on several? One run checks them all, and says which ones an asset fits:
+
+```
+asset-gatekeeper "C:\Projects\MyGame\assets" --targets ps5,switch2,quest3
+```
 
 Run it once with a preset and no rules file:
 

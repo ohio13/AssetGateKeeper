@@ -1257,6 +1257,18 @@ with sync_playwright() as playwright:
            [_level(rule).input_value() for rule in ("naming", "holes", "references", "degenerate")]
            == ["fail", "warn", "off", "warn"],
            [_level(rule).input_value() for rule in ("naming", "holes", "references", "degenerate")])
+    print("11d. several platforms in one run (23 Dec 2026)")
+    admin.check('#targets input[value="ps5"]')
+    admin.check('#targets input[value="switch2"]')
+    if "--shots" in sys.argv:
+        admin.locator("#targets-box").screenshot(path=str(WORK / "targets.png"))
+    expect("the platforms ticked are written as targets", _save().get("targets") == ["ps5", "switch2"])
+    admin.reload()
+    admin.wait_for_function("() => document.querySelectorAll('#targets input:checked').length === 2",
+                            timeout=15000)
+    admin.uncheck('#targets input[value="ps5"]')
+    admin.uncheck('#targets input[value="switch2"]')
+    expect("... and none ticked leaves the line out", "targets" not in _save())
     admin.select_option("#preset", "pc")
     expect("a platform preset sets the size and base-colour rules it is about",
            _level("power_of_two").input_value() in ("warn", "off")

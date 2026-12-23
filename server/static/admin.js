@@ -415,6 +415,7 @@ function budgetDocument() {
       normal_convention: $("normal-convention").value,
     },
     severity: collectSeverity(),
+    targets: [...document.querySelectorAll("#targets input:checked")].map((box) => box.value),
     tagging: { mode: $("tag-mode").value },
     tags: collectTags(),
     // Only include: [filters] exclude and anything else there is kept as it is.
@@ -514,6 +515,29 @@ function renderSeverity(rows) {
   }
 }
 
+// The platforms a run checks against: the project's own [platforms.*], then the presets.
+function renderTargets(rules) {
+  const box = $("targets");
+  const chosen = new Set((rules.targets || []).map((name) => String(name).toLowerCase()));
+  const own = Object.keys(rules.platforms || {});
+  const rows = own.map((name) => ({ name: name.toLowerCase(), label: `${name} (this project)` }))
+    // Today's machines first (they render PBR), then the retro ones.
+    .concat(state.presets.filter((row) => !row.legacy
+      && !own.some((name) => name.toLowerCase() === row.name))
+      .sort((a, b) => Number(b.pbr) - Number(a.pbr)));
+  box.innerHTML = "";
+  for (const row of rows) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = row.name;
+    input.checked = chosen.has(row.name);
+    input.addEventListener("change", markDirty);
+    label.append(input, ` ${row.label}`);
+    box.appendChild(label);
+  }
+}
+
 function fillSeverity(rules) {
   const levels = rules.severity || {};
   for (const row of state.severity || []) {
@@ -607,6 +631,7 @@ function fillForm(document) {
   $("influences").value = mesh.max_bone_influences || 4;
   $("tex-edge").value = texture.max_edge || 2048;
   fillSeverity(document);
+  renderTargets(document);
   const levels = document.severity || {};
   $("normal-check").value = severity(levels.normal_maps ?? texture.normal_check);
   $("mask-check").value = severity(levels.packed_masks ?? texture.mask_check);

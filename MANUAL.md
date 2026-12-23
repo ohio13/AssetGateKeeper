@@ -221,7 +221,8 @@ Run `asset-gatekeeper --help` for this list on your build.
 | `--no-pbr-check` | don't clamp albedo luminance |
 | `--audit-transforms` | flag unbaked transforms, uncentred pivots, triangle soup |
 | `--require-indexed` | also *fail* unindexed geometry (implies the audit) |
-| `--preset NAME` | shipped preset: `mobile`, `pc`, `retro` |
+| `--preset NAME` | shipped preset: `ps5`, `switch2`, `quest3`, `phone`, `web`... (`--list-presets`) |
+| `--targets NAMES` | several platforms in one run: `ps5,switch2,quest3` |
 | `--platform NAME` | apply `[platforms.<NAME>]` from `rules.toml` |
 | `--rules PATH` | use this file instead of `<folder>/rules.toml` (TOML or JSON) |
 
@@ -300,7 +301,7 @@ When the dashboard sends a `.gltf`, the sibling files that make it loadable
 | `--wizard` · `--wizard-answers FILE` | write a `rules.toml` from seven questions about the project (several engines, tools and platforms at once) |
 | `--audit` | whole-folder report: broken references, orphaned and duplicate textures |
 | `--version` | print the version |
-| `--list-presets` | print the ten hardware targets and their budgets, then exit |
+| `--list-presets` | print the hardware targets and their budgets, then exit |
 
 ### Behaviour worth knowing
 
@@ -411,7 +412,7 @@ texture_mode = "pad"          # "pad" (no data loss) or "resize" (LANCZOS)
   `max_uv_channels`, plus nested `[*.mesh] pivot_tolerance/transform_epsilon`
   and `[*.texture] pbr_floor/pbr_ceiling`. On/off switches are refused, so no
   category can ship unaudited art by declaring itself special.
-- **Presets** (`mobile`, `pc`, `retro`) live in code, not in your file, so a
+- **Presets** (`ps5`, `switch2`, `phone`, `web`...) live in code, not in your file, so a
   project file can't quietly degrade them. `--preset` beats the file; an
   explicit numeric flag beats the preset.
 
@@ -764,9 +765,10 @@ On save the server:
 5. only then starts the scan, one at a time (a second request gets `409`), over
 the active project folder and posting telemetry back to the port that ran it.
 
-**Platform presets.** The dropdown offers ten hardware targets — N64, PS1,
-Nintendo DS, GameCube, Xbox, PS2, 3DS, Wii, PS3 and Modern PC — plus the legacy
-`retro`/`mobile` aliases. Each carries a character budget, a prop budget, a
+**Platform presets.** The dropdown offers today's machines (PS5 / Xbox Series,
+Switch 2, Switch, Steam Deck, Quest 2 and 3, three phone tiers, web, PC) and the
+retro ones from N64 to PS3. Tick more than one under **Ships on more than one?** to
+check every asset against each in the same run. Each preset carries a character budget, a prop budget, a
 texture edge, material slots and the texture policy of that machine. Choosing one
 **fills the numbers**; the file stores the numbers, not the preset's name, so a
 later hand-edit to `[mesh]` is never silently overridden on the next run. Inspect

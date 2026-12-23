@@ -260,6 +260,82 @@ expect("presets of machines that need power-of-two sizes still fail on them",
        [row["severity"] for row in agk.preset_summary() if row["name"] == "n64"]
        == [{"power_of_two": "fail"}])
 
+print("4. several platforms in one run")
+
+
+def targets(names, text=""):
+    document = agk.parse_rules_text(text) if text else {}
+    return agk.resolve_targets(document, agk.read_target_names(names))
+
+
+def _refused_target(name):
+    try:
+        targets(name)
+    except agk.ConfigError as exc:
+        return str(exc)
+    return ""
+
+
+def _rules_file():
+    path = WORK / "targets.toml"
+    path.write_text('targets = ["ps5", "phone"]\n[mesh]\nmax_triangles = 9\n', encoding="utf-8")
+    return path
+
+
+ball = files["ok"]                       # 1,280 triangles, 1 material
+heavy = write_glb("heavy", np.r_[P, P * 1.1 + 3], np.r_[F, F + len(P)], uv=np.r_[UV, UV],
+                  normals=np.r_[N, N])  # 2,560 triangles
+plain = agk.Budget(max_triangles=100)
+verdict = agk.Gatekeeper(plain, targets=targets("ps5,nds,ps1")).check(ball)
+lines = [line for line in verdict.problems if "triangles" in line]
+expect("one line per rule, the tightest platform first, and the project's own number replaced",
+       lines == ["Nintendo DS: 1,280 triangles exceeds the 900 budget (+380); also over on Sony PlayStation "
+                 "(1,100)"], verdict.problems)
+expect("... the result says which it fits", verdict.metric.endswith("fits ps5")
+       and dict(verdict.stats)["targets_fit"] == 1, verdict.metric)
+verdict = agk.Gatekeeper(plain, targets=targets("ps5,switch2")).check(ball)
+expect("fitting them all passes", verdict.passed and verdict.metric.endswith("fits all 2"), verdict)
+own = '[platforms.kiosk]\nmax_triangles = 1000\n'
+verdict = agk.Gatekeeper(agk.Budget(), targets=targets(["kiosk", "pc"], own)).check(ball)
+expect("a project's own [platforms.*] is a target like a preset",
+       any(line.startswith("kiosk: 1,280 triangles exceeds the 1,000 budget") for line in verdict.problems),
+       verdict.problems)
+tagged = agk.build_tag_budgets(agk.parse_rules_text("[tags.hero]\nmax_triangles = 1200\n[tags.prop]\n"))
+(WORK / "Prop").mkdir()
+shutil.copy(heavy, WORK / "Prop" / "SM_Heavy.glb")
+both = agk.Gatekeeper(agk.Budget(), tag_budgets=tagged, targets=targets("ps2,ps5"))
+expect("a category's own number still counts beside the platforms'",
+       any("exceeds the 1,200 budget" in line for line in both.check(WORK / "Hero" / "SM_Hero.glb").problems),
+       both.check(WORK / "Hero" / "SM_Hero.glb").problems)
+expect("a mesh in a prop category gets the platform's prop number (PS2: 1,800, not 5,000)",
+       any("exceeds the 1,800 budget" in line for line in both.check(WORK / "Prop" / "SM_Heavy.glb").problems)
+       and both.check(heavy).passed, both.check(WORK / "Prop" / "SM_Heavy.glb").problems)
+verdict = agk.Gatekeeper(agk.Budget().with_severity(triangles="warn"), targets=targets("nds,ps5")).check(ball)
+expect('[severity] triangles = "warn" makes it a note on every platform',
+       verdict.passed and any("Nintendo DS: 1,280" in line for line in verdict.warnings), verdict)
+expect("a misspelt platform is refused with the one meant",
+       "did you mean switch2?" in _refused_target("swich2"), _refused_target("swich2"))
+picture = WORK / "beside"
+picture.mkdir()
+(picture / "big.bin").write_bytes(b"\0" * 700_000)
+(picture / "web.gltf").write_text(json.dumps({
+    "asset": {"version": "2.0"}, "buffers": [{"uri": "big.bin", "byteLength": 700_000}],
+    "bufferViews": [{"buffer": 0, "byteLength": 36}],
+    "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                   "min": [0, 0, 0], "max": [0, 0, 0]}],
+    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "nodes": [{"mesh": 0}],
+    "scenes": [{"nodes": [0]}], "scene": 0}), encoding="utf-8")
+verdict = agk.Gatekeeper(agk.Budget(), targets=targets("web,web-ad")).check(picture / "web.gltf")
+said = [line for line in verdict.problems if "to download" in line]
+expect("the download counts the files beside the model: 0.7 MB fits a page, not a banner",
+       len(said) == 1 and "Web (banner" in said[0] and "exceeds the 0.5 MB budget" in said[0]
+       and "the 1 file it uses" in said[0], verdict.problems)
+expect("the rules file's targets are read, and --platform or --preset asks for that one only",
+       [t.name for t in agk.targets_for(WORK, agk.build_parser().parse_args([str(WORK), "--rules",
+                                        str(_rules_file())]))] == ["ps5", "phone"]
+       and agk.targets_for(WORK, agk.build_parser().parse_args(
+           [str(WORK), "--rules", str(_rules_file()), "--preset", "pc"])) == ())
+
 print()
 print("FAILURES:", failures if failures else "none")
 raise SystemExit(1 if failures else 0)

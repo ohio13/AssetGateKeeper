@@ -98,6 +98,7 @@ Measured on a 2-core Linux machine, 50 small files (25 64 px PNGs, 25
 | Flag | Effect |
 |---|---|
 | `--preset NAME` | apply a shipped budget (`--list-presets`); numbers only |
+| `--targets NAMES` | check against several platforms in one run (`ps5,switch2,quest3`); each finding names the platforms it is too much for |
 | `--platform NAME` | select a `[platforms.NAME]` table from the rules file |
 | `--triangles N` | override `mesh.max_triangles` |
 | `--max-materials N` | override `mesh.max_material_slots` |
@@ -148,7 +149,7 @@ Reported as: `tag 'charcter' is not a known tag; closest match is 'character'`.
 | `-v` | verbose |
 | `--init [--yes]` | write a commented starter `rules.toml` |
 | `--wizard [--yes] [--force]` · `--wizard-answers FILE` | the rules wizard: seven questions about the project (several answers each), one commented `rules.toml` for all of them - see [below](#the-rules-wizard) |
-| `--list-presets` | print the ten shipped budgets |
+| `--list-presets` | print the shipped budgets |
 | `--doctor` | environment report: interpreter, packages, ports, rules |
 | `--suggest-naming` | learn a `[naming]` block from the names already in `<folder>`; prints it, writes nothing |
 | `<file> --bake [--bake-triangles N] [--bake-texture PX]` (also `--bake-polypaint`) | make a game asset from an `.obj` whose colour is ZBrush Polypaint or vertex colours, or from a textured `.obj` (with its `.mtl` and images) or `.gltf`/`.glb`, every material's textures baked into one: a reduced `.glb` with UVs and a baked `T_..._BaseColor.png`, written beside it (`_HP` in the name becomes `_LP`), sized to the folder's budget (at most 30,000 triangles and 2048 px unless set), then checked. The source is never changed. `--bake-preset n64` makes an N64-style asset (about 1,200 triangles, 64 px, 16 colours, the face in a second 64 px texture); `--bake-face-texture` / `--bake-no-face-texture` turn the face texture on or off; `--bake-preset n64-pak` (the Expansion Pak: 3,000 triangles, the head 60%, the face mirrored with an eye strip), `--bake-face-layout single|mirror|eyes|eyes-mirror` and `--bake-body-textures 2` lay out more textures, and `--bake-paint-parts` paints eyeballs and lashes on instead of reducing them (see the reference). Needs `fast-simplification`, `xatlas` and `scipy` on Python 3.10+ (double-click `Install_Extras.bat`, or `pip install "asset-gatekeeper[bake]"`) A `--bake-texture` or `--bake-triangles` above the folder's `[texture] max_edge` or `[mesh] max_triangles` is refused before the bake starts, since the result would fail the gate |
@@ -263,7 +264,7 @@ the extra checks take several answers (`1,3` or `unreal, unity`):
 |---|---|---|
 | Engines (`engines`) | `unreal` `unity` `godot` `other` | `[naming] preset = [...]`, one per engine (`other` adds `default`); engine differences (skin weights, UV sets, memory estimates) as comments |
 | Art programs (`tools`) | `maya` `max` `blender` `houdini` `zbrush` `substance` `other` | `substance` and `blender` add the `substance` / `gltf` naming presets; comments point at the DCC panels ([09](09-DCC-PLUGINS.md)) and, for ZBrush, at `--bake-polypaint` |
-| Platforms (`platforms`) | `pc` (high-end PC / current console), `midrange` (mid PC / last-gen console), `switch`, `mobile`, `vr`, `n64` (retro) | the tightest limit of all of them is the `[mesh]`/`[texture]` budget; each platform gets a `[platforms.<name>]` block for `--platform <name>` |
+| Platforms (`platforms`) | `pc`, `ps5` (and Xbox Series), `switch2`, `steamdeck`, `quest3`, `web`, `midrange` (mid PC / last-gen console), `switch`, `mobile`, `vr`, `n64` (retro) | each platform gets a `[platforms.<name>]` block; with more than one, `targets` lists them, so one run checks them all, and the `[mesh]`/`[texture]` budget is the tightest limit of all |
 | Kinds of asset (`assets`) | `characters` `props` `environment` `ui` | two or more kinds of mesh: `[tags.characters]`, `[tags.props]`, `[tags.environment]` (a tag is a folder name). With several platforms they are written as comments, because a tag's budget wins over `--platform`. `ui` lets textures named `UI_...` skip the map suffix |
 | Style (`style`) | `realistic` `stylised` `lowpoly` | the albedo brightness check (`pbr`) is on for realistic art only |
 | Extra checks (`checks`) | `lod` `collision` `skeleton` `lightmap` `none` (default) | `[lod] min_levels = 3` (2 for a retro-only project), `max_ratio = 0.6`; `[collision] require = true` (as a comment unless Unreal is one of the engines); `[skeleton] single_root = true` with Unreal and `max_bones_per_section = 75` for mobile and VR, with a `[platforms.<name>.skeleton]` block per platform; `[lightmap] require = true`, `uv_channel = 1`, `max_overlap = 0` |

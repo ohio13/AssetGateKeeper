@@ -35,6 +35,7 @@ RULE_SEVERITY: dict[str, str] = {
     "triangles": "fail", "material_slots": "fail", "bone_influences": "fail",
     "uv_channels": "fail", "mesh_memory": "fail", "texel_density": "fail", "size": "fail",
     "texture_size": "fail", "texture_memory": "fail", "n64_tmem": "fail",
+    "download_size": "fail",
     # Friendlier to a project that has not chosen its conventions yet: these
     # three pass with a note. Block on them with [severity] naming = "fail".
     "naming": "warn", "power_of_two": "warn", "base_colour": "warn",
@@ -61,6 +62,7 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("mesh_memory", "Mesh uses too much memory"), ("size", "Wrong real-world size"),
         ("texture_size", "Texture too large"), ("texture_memory", "Texture uses too much memory"),
         ("texel_density", "Texture detail outside the range"),
+        ("download_size", "Download too large (web)"),
         ("n64_tmem", "Texture too big for the N64's texture memory"))),
     ("Conventions", (
         ("naming", "Name does not follow the convention"),
@@ -138,6 +140,10 @@ class Budget:
     # texture_suffixes / mesh_name_prefixes rules above.
     naming_conventions: tuple = ()
     degenerate_epsilon: float = 0.0       # optional extra: any area at or below this (units^2)
+
+    # The file with every texture and buffer it needs, as a browser downloads it
+    # ([mesh] max_download_mb). 0 = not checked.
+    max_download_mb: float = 0.0
 
     # - severity - #
     # ((rule, "fail" | "warn" | "off"), ...) from [severity]; a rule that is not
@@ -419,7 +425,7 @@ class Budget:
                                    "platforms", "platform", "tags", "tagging",
                                    "preset", "notify", "filters", "exceptions", "totals",
                                    "naming", "lod", "collision", "skeleton", "lightmap",
-                                   "severity"),
+                                   "severity", "targets"),
                         "the rules file")
         filters = document.get("filters") or {}
         if not isinstance(filters, dict):
@@ -441,7 +447,7 @@ class Budget:
                                "name_prefixes",
                                "check_references", "allow_outside_references",
                                "audit_transforms", "require_indexed",
-                               "pivot_tolerance", "transform_epsilon", "max_mb",
+                               "pivot_tolerance", "transform_epsilon", "max_mb", "max_download_mb",
                                "texel_density", "texel_texture", "lightmap_uv",
                                "depth_index_buffer", "size", "units", "size_check"), "[mesh]")
         _reject_unknown(texture, ("max_edge", "power_of_two", "naming", "suffixes",
@@ -580,7 +586,8 @@ def _read_memory(mesh: dict, texture: dict) -> dict:
     """The G2/G8 keys of [mesh]/[texture], only those present (the rest default)."""
     found: dict[str, object] = {}
     for table, key, field, where in ((texture, "max_mb", "max_texture_mb", "[texture]"),
-                                     (mesh, "max_mb", "max_mesh_mb", "[mesh]")):
+                                     (mesh, "max_mb", "max_mesh_mb", "[mesh]"),
+                                     (mesh, "max_download_mb", "max_download_mb", "[mesh]")):
         value = _read_float(table, key, where)
         if value is not None:
             # not finite: nan compares False with every size, so the budget
@@ -994,7 +1001,7 @@ def _read_str(table: dict, key: str, where: str) -> Optional[str]:
 # a *compression* preset (what this platform can afford), not a place to switch
 # auditing rules off per platform.
 PLATFORM_KEYS = ("max_triangles", "max_material_slots", "max_texture_edge",
-                 "max_bone_influences", "max_uv_channels",
+                 "max_bone_influences", "max_uv_channels", "max_download_mb",
                  # [tags.door] size = [1.8, 3.0]: how big a thing of this kind is.
                  "size")
 
@@ -1071,7 +1078,7 @@ def apply_platform(document: dict, platform: str) -> dict:
 def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
             slots: int, power_of_two: bool, pbr: bool, uv: int, influences: int,
             naming: bool = False, legacy: bool = False,
-            texture_rules: Optional[dict] = None) -> dict[str, object]:
+            texture_rules: Optional[dict] = None, download_mb: float = 0.0) -> dict[str, object]:
     return {
         "label": label,
         "notes": notes,
@@ -1082,6 +1089,7 @@ def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
             "max_texture_edge": texture,
             "max_uv_channels": uv,
             "max_bone_influences": influences,
+            **({"max_download_mb": download_mb} if download_mb else {}),
             # Fixed-function hardware cannot draw any other size, so there it
             # blocks; elsewhere it is a note.
             **({"severity": {"power_of_two": "fail"}} if power_of_two and not pbr else {}),
@@ -1092,6 +1100,7 @@ def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
                 "max_material_slots": slots,
                 "max_uv_channels": uv,
                 "max_bone_influences": influences,
+                **({"max_download_mb": download_mb} if download_mb else {}),
             },
             "texture": {
                 "max_edge": texture,
@@ -1156,10 +1165,53 @@ PLATFORM_PRESETS: dict[str, dict[str, object]] = {
                        "4 GB shared memory, Tegra X1, ASTC textures, docked 1080p / handheld 720p",
                        character=20_000, prop=5_000, texture=1_024, slots=4,
                        power_of_two=False, pbr=True, uv=2, influences=4),
-    "vr": _preset("Standalone VR (Quest-class)",
-                   "750k-1M triangles and 80-200 draw calls a frame for two eyes at 72-90 Hz",
-                   character=15_000, prop=3_000, texture=2_048, slots=2,
-                   power_of_two=True, pbr=True, uv=2, influences=4),
+    # 23 Dec 2026: today's machines. Nobody publishes a per-asset number for a
+    # console, so these are starting points scaled from what is published:
+    # * Quest 2 and Quest 3: Meta's per-frame ranges for a busy scene (750k-1M
+    #   triangles and 80-200 draw calls; 1.3M-1.8M and 200-300).
+    # * Switch 2: 9 GB for games against the Switch's 3.2 GB (Digital Foundry).
+    # * PS5 / Xbox Series: characters of the generation before were about 100,000
+    #   triangles (The Order, Final Fantasy XV). Nanite meshes are not budgeted so.
+    # * Steam Deck: 1280 x 800, 16 GB shared (Valve).
+    # * Phones: Google asks for under 65,535 vertices a mesh, the most a 16-bit
+    #   index reaches; its featured robot is 11,000 triangles.
+    # * Web: Khronos' 3D Commerce guidelines, publishing targets table.
+    "quest2": _preset("Meta Quest 2 / Quest Pro",
+                      "750k-1M triangles and 80-200 draw calls a frame in a busy scene, at 72 Hz or more",
+                      character=15_000, prop=3_000, texture=2_048, slots=2,
+                      power_of_two=True, pbr=True, uv=2, influences=4),
+    "quest3": _preset("Meta Quest 3 / 3S",
+                      "1.3M-1.8M triangles and 200-300 draw calls a frame in a busy scene, at 72 Hz or more",
+                      character=26_000, prop=5_000, texture=2_048, slots=3,
+                      power_of_two=True, pbr=True, uv=2, influences=4),
+    "switch2": _preset("Nintendo Switch 2",
+                       "12 GB (9 GB for games), 1536 CUDA cores, DLSS; 1080p handheld, up to 4K docked",
+                       character=60_000, prop=15_000, texture=2_048, slots=6,
+                       power_of_two=False, pbr=True, uv=3, influences=8),
+    "ps5": _preset("PlayStation 5 / Xbox Series X|S",
+                   "16 GB shared (10 GB on Series S), fast SSD streaming; for meshes not using Nanite",
+                   character=150_000, prop=40_000, texture=4_096, slots=8,
+                   power_of_two=False, pbr=True, uv=4, influences=8),
+    "steamdeck": _preset("Steam Deck", "1280x800, 16 GB shared, 8 RDNA 2 compute units: a small PC",
+                         character=70_000, prop=18_000, texture=2_048, slots=6,
+                         power_of_two=False, pbr=True, uv=3, influences=8),
+    "phone-low": _preset("Phones (entry level)", "2-4 GB, many models in view: short meshes, few materials",
+                         character=6_000, prop=1_500, texture=512, slots=1,
+                         power_of_two=True, pbr=True, uv=2, influences=4),
+    "phone": _preset("Phones (mid-range)", "4-8 GB, ASTC textures, 60 Hz without overheating",
+                     character=15_000, prop=4_000, texture=1_024, slots=2,
+                     power_of_two=True, pbr=True, uv=2, influences=4),
+    "phone-high": _preset("Phones and tablets (high end)", "8 GB or more, ASTC textures",
+                          character=35_000, prop=9_000, texture=2_048, slots=3,
+                          power_of_two=True, pbr=True, uv=2, influences=4),
+    "web": _preset("Web and AR (one model in view)",
+                   "Khronos 3D Commerce: 3 MB, 150,000 triangles, 2K textures, fewer than 20 draw calls",
+                   character=150_000, prop=40_000, texture=2_048, slots=19,
+                   power_of_two=False, pbr=True, uv=3, influences=4, download_mb=3.0),
+    "web-ad": _preset("Web (banner, or many models on a page)",
+                      "Khronos 3D Commerce: 500 KB, 30,000 triangles, 512 px textures, fewer than 5 draw calls",
+                      character=30_000, prop=10_000, texture=512, slots=4,
+                      power_of_two=False, pbr=True, uv=2, influences=4, download_mb=0.5),
     "midrange": _preset("Mid-range PC / last-gen console",
                          "PS4 / Xbox One generation: 5-8 GB shared memory, PBR with mip chains",
                          character=50_000, prop=10_000, texture=2_048, slots=6,
@@ -1168,10 +1220,13 @@ PLATFORM_PRESETS: dict[str, dict[str, object]] = {
                    character=120_000, prop=30_000, texture=4_096, slots=8,
                    power_of_two=False, pbr=True, uv=4, influences=8, naming=True),
     # Legacy names, kept so existing scripts and rules files keep working.
+    "vr": _preset("Standalone VR (legacy alias)", "Use quest2 or quest3 instead",
+                   character=15_000, prop=3_000, texture=2_048, slots=2,
+                   power_of_two=True, pbr=True, uv=2, influences=4, legacy=True),
     "retro": _preset("Generic retro (legacy alias)", "Use n64 / ps1 / nds instead",
                       character=1_500, prop=500, texture=256, slots=1, power_of_two=True,
                       pbr=False, uv=1, influences=1, legacy=True),
-    "mobile": _preset("Generic mobile (legacy alias)", "Use n3ds or a phone profile",
+    "mobile": _preset("Generic mobile (legacy alias)", "Use phone-low, phone or phone-high instead",
                        character=15_000, prop=6_000, texture=1_024, slots=2,
                        power_of_two=True, pbr=True, uv=2, influences=4, legacy=True),
 }
@@ -1243,6 +1298,86 @@ def apply_preset(document: dict, name: Optional[str]) -> dict:
         raise ConfigError(f"unknown preset '{name}' (known: {', '.join(sorted(PRESETS))})")
     return _overlay_profile(document, dict(profile), f"preset '{key}'",
                             keep_tag_tables=True)
+
+
+@dataclass(frozen=True)
+class Target:
+    """One platform a project ships on, for a check against several at once."""
+
+    name: str
+    label: str
+    budget: Budget
+    fields: tuple[str, ...]        # the Budget fields its profile sets
+    prop_triangles: int = 0        # its number for props, where it has one
+
+
+#: Budget fields a platform profile can set -> the rule that judges them.
+TARGET_FIELDS = {"max_triangles": "triangles", "max_material_slots": "material_slots",
+                 "max_texture_edge": "texture_size", "max_bone_influences": "bone_influences",
+                 "max_uv_channels": "uv_channels", "max_download_mb": "download_size",
+                 "require_power_of_two": "power_of_two", "n64_tmem": "n64_tmem"}
+
+
+def read_target_names(value, where: str = "targets") -> tuple[str, ...]:
+    """targets = ["ps5", "switch2"], or --targets ps5,switch2."""
+    if value is None or value == "":
+        return ()
+    names = value.split(",") if isinstance(value, str) else value
+    if not isinstance(names, (list, tuple)) or not all(isinstance(name, str) for name in names):
+        raise ConfigError(f'{where} must be a list of platform names, such as ["ps5", "switch2"]')
+    return tuple(dict.fromkeys(name.strip().lower() for name in names if name.strip()))
+
+
+def resolve_targets(document: dict, names: Sequence[str]) -> tuple[Target, ...]:
+    """The platforms to check against: the project's own [platforms.<name>] first,
+    else the shipped preset of that name."""
+    document = document or {}
+    own = {str(name).lower(): (name, table) for name, table in (document.get("platforms") or {}).items()}
+    found = []
+    for name in names:
+        if name in own:
+            written, table = own[name]
+            budget = Budget.from_mapping(apply_platform(document, written))
+            fields = tuple(field for field in TARGET_FIELDS if field in table)
+            found.append(Target(name, str(written), budget, fields))
+        elif name in PLATFORM_PRESETS:
+            entry = PLATFORM_PRESETS[name]
+            fragment = entry["document"]
+            budget = Budget.from_mapping({key: value for key, value in fragment.items() if key != "tags"})
+            fields = tuple(field for field in TARGET_FIELDS
+                           if field not in ("require_power_of_two", "n64_tmem", "max_download_mb"))
+            # A size rule is a machine's own only where it blocks (see _preset).
+            if budget.require_power_of_two and budget.severity_of("power_of_two") == "fail":
+                fields += ("require_power_of_two",)
+            if budget.n64_tmem:
+                fields += ("n64_tmem",)
+            if budget.max_download_mb:
+                fields += ("max_download_mb",)
+            found.append(Target(name, str(entry["label"]), budget, fields,
+                                int(fragment["tags"]["prop"]["max_triangles"])))
+        else:
+            close = difflib.get_close_matches(name, [*own, *preset_names(include_legacy=False)], n=1)
+            raise ConfigError(f"unknown target '{name}'" + (f"; did you mean {close[0]}?" if close else "")
+                              + f" (shipped: {', '.join(preset_names(include_legacy=False))}"
+                              + (f"; this project's own: {', '.join(own)}" if own else "") + ")")
+    return tuple(found)
+
+
+def targets_for(root: Path, args: argparse.Namespace,
+                remote_document: Optional[dict] = None) -> tuple[Target, ...]:
+    """The run's targets: --targets, else ``targets`` in the rules. Asking for one
+    platform or preset (--platform, --preset) is asking for that one only."""
+    if remote_document is not None:
+        document = remote_document
+    else:
+        path = Path(args.rules).expanduser() if args.rules else root / RULES_FILENAME
+        document = parse_rules(path) if path.is_file() else {}
+    asked = getattr(args, "targets", None)
+    if asked is None:
+        if getattr(args, "platform", None) or getattr(args, "preset", None):
+            return ()
+        return resolve_targets(document, read_target_names(document.get("targets")))
+    return resolve_targets(document, read_target_names(asked, "--targets"))
 
 
 def normalise_tag(value: object) -> str:
@@ -1430,7 +1565,7 @@ EXCEPTION_RULES: dict[str, type] = {
     "max_bone_influences": int, "max_uv_channels": int,
     "require_power_of_two": bool, "enforce_texture_naming": bool,
     "allow_degenerate": bool, "check_references": bool, "pbr_check": bool,
-    "max_texture_mb": float, "max_mesh_mb": float,
+    "max_texture_mb": float, "max_mesh_mb": float, "max_download_mb": float,
     "lod_min_levels": int, "collision_require": bool,
     "max_bones": int, "max_bones_per_section": int,
 }

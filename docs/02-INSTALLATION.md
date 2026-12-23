@@ -151,7 +151,7 @@ python -m pip install --no-index --find-links C:\agk-bits ^
 
 ```
 asset-gatekeeper --version            # 1.0.0
-asset-gatekeeper --list-presets       # ten targets, budget numbers in a table
+asset-gatekeeper --list-presets       # every target, budget numbers in a table
 asset-gatekeeper --doctor             # environment report: python, packages, ports
 python -c "import trimesh, PIL; print('measurement OK')"
 ```
