@@ -123,8 +123,29 @@
         <span id="hint-body">Pick one from the library, or drop a file here to upload it.</span>
       </div>
       <div class="texture-view" id="texture-view" hidden>
+        <div class="texture-modes" id="texture-modes" role="toolbar" aria-label="How to show this texture">
+          <button class="chip active" type="button" data-texture-mode="image"
+                  title="The image as it is">Image</button>
+          <button class="chip" type="button" data-texture-mode="tiled"
+                  title="Repeated 3 x 3: a seam or a spot that repeats shows here">Tiled</button>
+          <button class="chip" type="button" data-texture-mode="channels"
+                  title="Red, green, blue and alpha one at a time: what a packed mask holds">Channels</button>
+          <button class="chip" type="button" data-texture-mode="sphere"
+                  title="On a lit sphere, with the other maps of the same set from the library">Sphere</button>
+        </div>
         <img id="texture-img" alt="texture preview">
+        <div class="texture-tiled" id="texture-tiled" hidden></div>
+        <img class="texture-channels" id="texture-channels" alt="red, green, blue and alpha channels" hidden>
         <div class="texture-caption" id="texture-caption"></div>
+      </div>
+      <div class="sphere-bar" id="sphere-bar" hidden>
+        <span id="sphere-maps"></span>
+        <span class="sphere-repeat">Repeat
+          <button class="chip active" type="button" data-sphere-repeat="1">1x</button>
+          <button class="chip" type="button" data-sphere-repeat="2">2x</button>
+          <button class="chip" type="button" data-sphere-repeat="4">4x</button>
+        </span>
+        <button class="chip" type="button" id="sphere-back" title="Back to the flat image">Back to image</button>
       </div>
       <div class="preview-warning" id="preview-warning" role="note" hidden></div>
       <button class="chip full-detail" id="full-detail" type="button" hidden

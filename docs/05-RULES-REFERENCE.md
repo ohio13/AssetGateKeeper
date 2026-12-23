@@ -53,6 +53,9 @@ Two consequences worth knowing before you debug anything:
 | `degenerate_epsilon` | float | 0.0 | optional extra: also flag any triangle at or below this area (world units squared); 0 = off |
 | `audit_transforms` | bool | false | report non-zero object transforms (review, not failure) |
 | `require_indexed` | bool | false | report non-indexed meshes |
+| `size` | [min, max] | none | the model's real-world size: its largest side in metres, 0 for no limit on one side (`[0.3, 2.0]` for a crate). Usually set per category: `[tags.doors] size = [1.8, 3.0]`. A model outside it fails, and a unit mix-up that explains it is named (`100x too big: written in centimetres, read as metres?`) |
+| `units` | string | "m" | the unit of OBJ, PLY, STL and OFF files, which carry none: `"m"`, `"cm"`, `"mm"`, `"in"` or `"ft"`. glTF is metres; an FBX, USD, 3MF or Collada file says its own unit |
+| `size_check` | string | "warn" | without a `size`, a model whose largest side is under 1 mm or over 10 km gets a note: no real asset is that size. `"off"` turns the note off |
 
 `max_triangles` is per **file**, not per scene. A `.glb` containing six crates is
 one asset and gets one budget. If you need per-object budgets, export per object.
@@ -94,7 +97,7 @@ just hides the check.
 
 Naming conventions differ between studios and tools, so you can describe yours
 instead of adopting ours. Without a `[naming]` table, textures must end in one of
-the `[texture] suffixes` (28 common map names by default) and meshes follow
+the `[texture] suffixes` (40 common map names by default) and meshes follow
 `[mesh] name_prefixes` (off by default).
 
 ```toml
@@ -109,15 +112,26 @@ mesh_pattern = "^GEO_[a-z0-9_]+$"
 
 | Preset | Textures | Meshes |
 |---|---|---|
-| `default` | end in a common map name (`_Albedo`, `_BaseColor`, `_Normal`, `_ORM`, ... 28 in all) | any name |
-| `unreal` | start `T_`, end `_D` `_N` `_R` `_M` `_A` `_O` `_E` `_ORM` `_MRA` ... | start `SM_` or `SK_` |
-| `unity` | end `_Albedo` `_MetallicSmoothness` `_MaskMap` `_Normal` `_Occlusion` ... | any name |
-| `gltf` | end `_baseColor` `_metallicRoughness` `_normal` `_occlusion` `_emissive` ... | any name |
+| `default` | end in a common map name (`_Albedo`, `_BaseColor`, `_Normal`, `_ORM`, `_MaskMap`, Poly Haven's `_diff` `_nor` `_rough` `_arm`, ... 40 in all) | any name |
+| `unreal` | start `T_`, end `_D` `_N` `_R` `_M` `_A` `_O` `_E` `_BC` `_ORM` `_MRA` ... or a common map name | start `SM_` or `SK_` |
+| `unity` | end `_Albedo` `_BaseMap` `_BaseColorMap` `_MetallicSmoothness` `_MaskMap` ... or a common map name | any name |
+| `gltf` | end `_baseColor` `_metallicRoughness` `_normal` `_occlusion` `_emissive` ... or a common map name | any name |
 | `substance` | Substance 3D Painter's export names (`_BaseColor`, `_OcclusionRoughnessMetallic`, ...) | any name |
-| `godot` | end `_albedo` `_normal` `_roughness` `_metallic` `_ao` `_orm` ... | any name |
+| `godot` | end `_albedo` `_normal` `_roughness` `_metallic` `_ao` `_orm` ... or a common map name | any name |
+
+The common map names (`_BaseColor`, `_Albedo`, `_Diffuse`, `_Normal`,
+`_Roughness`, `_Metallic`, `_AO`, `_Occlusion`, `_Height`, `_Displacement`,
+`_Bump`, `_Emissive`, `_Opacity`, `_Mask`, `_Specular` and Poly Haven's short
+forms) are accepted by every engine preset: Epic's naming page asks for `T_`
+and leaves the map word free, and Unity and Godot name none, so a Substance,
+Quixel or TextureGenerator export is right in all of them. In a project whose
+one engine is Unity, a `_Roughness` or `_ORM` map passes but carries a note:
+Unity's Lit shaders read smoothness, so it needs inverting first.
 
 Matching ignores case and the separators inside a name (`_BaseColor` also
-accepts `_base_color`). A `[texture] suffixes` or `[mesh] name_prefixes` list in
+accepts `_base_color`). A normal map may say which way its green points
+(`_Normal_DX`, `_nor_gl`, `_N_OpenGL`), and any map may end in an index or a
+resolution (`_Albedo_02`, `_diff_4k`). A `[texture] suffixes` or `[mesh] name_prefixes` list in
 the same file counts as one more convention. `[texture] naming = false` still
 switches texture naming off.
 
@@ -196,6 +210,7 @@ narrow that, in the way version control does:
 [filters]
 include = ["MM_*"]                      # only files in a folder (or named) MM_..., at any depth
 exclude = ["preview_*", "*_src4x.png"]  # never these files, wherever they are
+libraries = ["Textures/Library"]        # --audit: unused textures here are not orphans
 ```
 
 * **`include`**: patterns relative to the scanned folder. When there are any, a
@@ -209,6 +224,11 @@ exclude = ["preview_*", "*_src4x.png"]  # never these files, wherever they are
   ones above it and the last matching line wins. An ignored folder is not read
   at all, so a project with thousands of folders stays fast.
 * **`exclude`**: file-name patterns, as before.
+* **`libraries`**: folders of textures kept for picking (a texture library, a
+  TextureGenerator output folder). `--audit` does not call their unused
+  textures orphans, and lists them apart. Same pattern syntax as `include`;
+  an empty `.agklibrary` file in a folder does the same, and so does
+  `--library GLOB` on the command line. Every file in a library is still checked.
 
 Matching ignores letter case, as Git for Windows does.
 

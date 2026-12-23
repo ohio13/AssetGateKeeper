@@ -284,6 +284,20 @@ Duplicates are textures stored more than once: the same bytes, or different file
 look alike are not reported. Duplicates are waste, not damage, so they do not
 change the exit code. `.agkignore` and `--include` apply to the whole audit.
 
+A texture library (a folder of sets kept for picking, such as a
+TextureGenerator output folder) is not a pile of orphans. Mark it with an empty
+`.agklibrary` file, `[filters] libraries = ["Textures/Library"]` or
+`--library GLOB`, and its unused textures are listed apart and do not fail the
+audit:
+
+```bash
+# LIBRARY  Textures/Library/   240 texture(s) no model uses (a library: not orphans)
+# 15 mesh file(s), 20 reference(s), 0 broken, 0 orphaned texture(s), 0 duplicate texture(s), 240 in libraries
+```
+
+A folder below the scanned one with ten or more unused textures, at least four
+in five of the textures there, gets a `HINT` line saying how to mark it.
+
 `--no-reference-check` turns the per-asset failure off; `--audit` is unaffected.
 
 ### 2. Platform profiles
@@ -906,6 +920,7 @@ python asset_gatekeeper.py [folder] [options]
 | `--exclude GLOB` | Ignore files matching this glob (repeatable; same as `[filters] exclude`) |
 | `--include GLOB` | Check only files under paths matching this glob, relative to the folder (repeatable; same as `[filters] include`). `.agkignore` files are always read |
 | `--audit` | Report broken references, orphaned textures and duplicate textures for the whole folder, then exit |
+| `--library GLOB` | With `--audit`: a texture library; its unused textures are not orphans (repeatable; same as `[filters] libraries` or an `.agklibrary` file) |
 | `--no-reference-check` | Do not fail assets whose texture/buffer links are missing |
 | `--no-pbr-check` | Do not clamp albedo luminance |
 | `--audit-transforms` | Flag unbaked node transforms and uncentred pivots |

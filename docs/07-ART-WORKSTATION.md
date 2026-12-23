@@ -49,6 +49,32 @@ measures and renders as exported, and they do not appear as assets of their own.
 A `.gltf` uploaded alone shows **waiting for its files** and names them; with it
 selected, drop the missing files onto the page to complete it.
 
+A **new version sent on its own** keeps the files it still needs (15 Dec 2026):
+each file the new model refers to that the version before had (following an
+`.obj`'s `.mtl` to its textures, a `.gltf`'s `.bin`) is copied into it, and the
+verdict panel says **Carried from v2** and names them. A newer file sent with the
+model, or dropped onto it later, replaces the carried one. Files the new model no
+longer names are not copied. A reviewed version is never changed.
+
+### Textures on their own: Image, Tiled, Channels, Sphere (15 Dec 2026)
+
+A texture selected in the library (the **Textures** tab) has four views:
+
+* **Image** - the picture as it is.
+* **Tiled** - repeated 3 x 3: a seam, or a spot that catches the eye every
+  repeat, shows here.
+* **Channels** - red, green, blue and alpha side by side as grey, named for a
+  packed map (`_ORM`: occlusion, roughness, metallic; `_MaskMap`; `_MetallicSmoothness`).
+* **Sphere** - on a lit sphere in the 3D view, with the other maps of the same
+  set from the library: `T_Rock_BaseColor`, `T_Rock_Normal` (or `_Normal_DX`,
+  flipped to suit three.js, which reads OpenGL), `T_Rock_ORM` or the separate
+  roughness, metallic and occlusion maps, emissive and opacity. Height maps and
+  other packings are listed as not drawn. **Repeat** 1x, 2x or 4x shows the
+  seams on a curved surface. The set is found by name: the same name before the
+  map word.
+
+Nothing is stored or changed by any view.
+
 ### What it accepts
 
 | Category | Extensions | Behaviour |

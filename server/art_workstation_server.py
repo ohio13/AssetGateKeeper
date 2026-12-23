@@ -408,7 +408,7 @@ def init_db(db_path: str | Path) -> None:
         have = {row["name"] for row in connection.execute("PRAGMA table_info(assets)")}
         for column in ("verdict_status", "verdict_problems", "verdict_tags", "source",
                        "kind", "analyse_note", "provenance_auth", "healed_from",
-                       "heal_notes"):
+                       "heal_notes", "carried_json"):
             if column not in have:
                 connection.execute(
                     f"ALTER TABLE assets ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
@@ -1402,7 +1402,15 @@ def create_asset(db_path: str | Path, data_dir: Path, filename: str, payload: by
                     return unchanged
                 family_id = int(latest["family_id"])
         version = 1
+        previous_id = 0
         if family_id:
+            newest = connection.execute(
+                "SELECT id FROM assets WHERE family_id = ? ORDER BY version DESC, id DESC LIMIT 1",
+                (family_id,)).fetchone()
+            # Carry from the version named (a healed copy, a reviewed version's
+            # batch continuing), else from the newest one.
+            previous_id = (int(version_of) if version_of is not None
+                           else int(newest["id"]) if newest is not None else 0)
             version = int(connection.execute(
                 "SELECT COALESCE(MAX(version), 0) FROM assets WHERE family_id = ?",
                 (family_id,)).fetchone()[0]) + 1
@@ -1424,9 +1432,95 @@ def create_asset(db_path: str | Path, data_dir: Path, filename: str, payload: by
     folder.mkdir(parents=True, exist_ok=True)
     stored = folder / name
     stored.write_bytes(payload)
+    if previous_id:
+        carry_files(db_path, data_dir, asset_id, previous_id, folder=folder, primary=name)
     facts = analyse_asset(stored, folder / PREVIEW_DIR)
     _record_facts(db_path, asset_id, f"assets/{asset_id}/{name}", facts, seed_collision=True)
     return get_asset(db_path, asset_id)
+
+
+#: How many rounds of references are followed when carrying files: the model
+#: names its .mtl, the .mtl names its textures.
+CARRY_ROUNDS = 4
+
+
+def carried_files(asset: dict) -> dict:
+    """{"from_id", "from_version", "files": [relative paths]} or {}."""
+    try:
+        found = json.loads(asset.get("carried_json") or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) and found.get("files") else {}
+
+
+def _set_carried(db_path: str | Path, asset_id: int, carried: dict) -> None:
+    with _WRITE_LOCK, open_db(db_path) as connection:
+        connection.execute("UPDATE assets SET carried_json = ? WHERE id = ?",
+                           (json.dumps(carried) if carried.get("files") else "", asset_id))
+
+
+def carry_files(db_path: str | Path, data_dir: Path, asset_id: int, previous_id: int,
+                extra: tuple = (), folder: Path | None = None, primary: str = "") -> list[str]:
+    """Copy the files a new version still needs from the version before it.
+
+    A new version of a model is usually sent on its own (the textures did not
+    change), and used to arrive with none of them: grey in the viewer, nothing
+    on the asset page, "missing" in the check. Each file the new model refers
+    to that is not there yet, and that the previous version had at the same
+    path, is copied - following .mtl files to their textures - and recorded as
+    carried, so the viewer and the asset page can say where it came from. A
+    file sent later under the same path replaces it and stops being carried.
+
+    ``extra``: more relative paths to carry as they are (a reviewed version's
+    batch continuing in a new one).
+    """
+    asset = get_asset(db_path, asset_id)
+    previous = get_asset(db_path, previous_id)
+    # A version being created has no file_path yet: its folder is passed in.
+    folder = folder or asset_folder(Path(data_dir), asset)
+    primary = primary or asset["filename"]
+    old_folder = asset_folder(Path(data_dir), previous)
+    if folder is None or old_folder is None or not old_folder.is_dir():
+        return []
+    carried = carried_files(asset).get("files", [])
+    copied: list[str] = []
+
+    def copy(relative: str) -> bool:
+        if not relative or relative == primary or relative in carried:
+            return False
+        source = resolve_inside(old_folder, relative)
+        target = resolve_inside(folder, relative)
+        if source is None or target is None or not source.is_file() or target.exists():
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        carried.append(relative)
+        copied.append(relative)
+        return True
+
+    for relative in extra:
+        copy(safe_relative(relative))
+    # The model's references are read again after each round: once its .mtl
+    # is there, the textures the .mtl names are part of the model's list.
+    for _ in range(CARRY_ROUNDS):
+        try:
+            references = agk.resolve_references(folder / primary)
+        except Exception:
+            break
+        added = False
+        for _written, target in references:
+            try:
+                relative = Path(target).resolve().relative_to(folder.resolve()).as_posix()
+            except (OSError, ValueError):
+                continue                         # outside the folder: never followed
+            added = copy(relative) or added
+        if not added:
+            break
+    if copied:
+        _set_carried(db_path, asset_id, {"from_id": int(previous["id"]),
+                                         "from_version": int(previous.get("version") or 1),
+                                         "files": carried})
+    return copied
 
 
 def _ensure_folder(db_path: str | Path, data_dir: Path, asset: dict) -> Path:
@@ -1486,6 +1580,10 @@ def add_sidecar(db_path: str | Path, data_dir: Path, asset_id: int, filename: st
         raise WorkstationError(f"an asset keeps at most {MAX_SIDECARS} files", 413)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(payload)
+    carried = carried_files(asset)
+    if relative in carried.get("files", []):
+        carried["files"] = [item for item in carried["files"] if item != relative]
+        _set_carried(db_path, asset_id, carried)
     stored = folder / asset["filename"]
     facts = analyse_asset(stored, folder / PREVIEW_DIR)
     _record_facts(db_path, asset_id, asset["file_path"], facts, seed_collision=False)
@@ -1533,13 +1631,9 @@ def _continue_in_new_version(db_path: str | Path, data_dir: Path, asset: dict,
                                        "rev": asset.get("source_rev", ""),
                                        "changelist": asset.get("changelist", "")})
         target_id = int(created["id"])
-        new_folder = asset_folder(Path(data_dir), created)
-        for other in asset_files(data_dir, asset):
-            if other in (asset["filename"], relative) or new_folder is None:
-                continue
-            destination = new_folder / other
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(old_folder / other, destination)
+        carry_files(db_path, data_dir, target_id, int(asset["id"]),
+                    extra=tuple(other for other in asset_files(data_dir, asset)
+                                if other not in (asset["filename"], relative)))
     result = add_sidecar(db_path, data_dir, target_id, relative, payload)
     result["continued_from"] = int(asset["id"])
     return result
@@ -1710,6 +1804,7 @@ def heal_asset(db_path: str | Path, data_dir: Path, asset_id: int, apply: bool,
             if (path.is_file() and path != healed
                     and not relative.startswith((".agk", "agk-"))):
                 add_sidecar(db_path, data_dir, copy["id"], relative, path.read_bytes())
+        _set_carried(db_path, int(copy["id"]), {})   # the healer sent every file it uses
         with _WRITE_LOCK, open_db(db_path) as connection:
             connection.execute("UPDATE assets SET healed_from = ?, heal_notes = ? WHERE id = ?",
                                (str(asset_id), notes, copy["id"]))
@@ -1729,6 +1824,10 @@ def asset_detail(db_path: str | Path, data_dir: Path, asset_id: int) -> dict:
     asset["files"] = asset_files(Path(data_dir), asset)
     stored = resolve_inside(Path(data_dir), asset["file_path"])
     asset["missing"] = missing_references(stored) if stored is not None and stored.is_file() else []
+    # Files copied from the version before (sent with the model, they replace these).
+    carried = carried_files(asset)
+    asset["carried"] = [name for name in carried.get("files", []) if name in asset["files"]]
+    asset["carried_from"] = carried.get("from_version") if asset["carried"] else None
     asset["versions"] = list_versions(db_path, int(asset["family_id"] or asset["id"]))
     asset["reviews"] = list_reviews(db_path, asset_id)
     asset["review"] = asset["reviews"][0] if asset["reviews"] else None

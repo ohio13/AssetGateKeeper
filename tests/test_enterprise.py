@@ -743,7 +743,7 @@ from enterprise.migrations import (MigrationError, MigrationRunner,  # noqa: E40
 repo_migrations = discover(ROOT / "migrations")
 expect("the shipped migrations are found and ordered",
        [m.key for m in repo_migrations] == ["0001_baseline", "0002_verdict_metrics",
-                                             "0003_exceptions"],
+                                             "0003_exceptions", "0004_verdict_warnings"],
        str([m.key for m in repo_migrations]))
 expect("checksums are stable across reads",
        repo_migrations[0].checksum == discover(ROOT / "migrations")[0].checksum)
@@ -753,7 +753,7 @@ expect("the baseline covers every table the server creates",
         "modifications", "project_roots"} <=
        set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", repo_migrations[0].up)))
 expect("the shipped migrations pass the zero-downtime linter on PostgreSQL",
-       lint(repo_migrations[0], "postgres") == [] and lint(repo_migrations[1], "postgres") == [],
+       all(lint(item, "postgres") == [] for item in repo_migrations),
        str(lint(repo_migrations[0], "postgres")))
 expect("and on SQLite", lint(repo_migrations[0], "sqlite") == [])
 
@@ -802,13 +802,13 @@ mig_store = store.open_store(mig_db)
 runner = MigrationRunner(mig_store, ROOT / "migrations")
 expect("the plan lists every pending migration",
        [m.key for m in runner.plan()] == ["0001_baseline", "0002_verdict_metrics",
-                                         "0003_exceptions"])
+                                         "0003_exceptions", "0004_verdict_warnings"])
 dry = runner.apply(dry_run=True)
 expect("a dry run reports the steps without writing",
-       len(dry) == 3 and runner.applied() == {}, str(dry))
+       len(dry) == 4 and runner.applied() == {}, str(dry))
 applied = runner.apply()
 expect("apply runs every migration", [step["key"] for step in applied] ==
-       ["0001_baseline", "0002_verdict_metrics", "0003_exceptions"])
+       ["0001_baseline", "0002_verdict_metrics", "0003_exceptions", "0004_verdict_warnings"])
 expect("the history is recorded with checksums",
        runner.applied()[1]["checksum"] == repo_migrations[0].checksum)
 expect("verify is clean after a rollout", runner.verify() == [], str(runner.verify()))
@@ -829,7 +829,7 @@ expect("editing an applied migration is detected",
 
 rolled = runner.rollback(to=0)
 expect("rollback runs the down scripts newest-first",
-       [step["key"] for step in rolled] == ["0003_exceptions", "0002_verdict_metrics",
+       [step["key"] for step in rolled] == ["0004_verdict_warnings", "0003_exceptions", "0002_verdict_metrics",
                                             "0001_baseline"])
 expect("rollback empties the history", runner.applied() == {})
 expect("rollback removed the tables",

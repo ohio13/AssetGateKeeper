@@ -469,17 +469,29 @@ function collectTags() {
     const name = nameInput.value.trim();
     const tris = Number(trisInput.value || 0);
     if (!name || !tris) continue;
-    tags[name] = { max_triangles: tris };
+    // Keep what the form does not show ([tags.x.lod], materials...): Save used
+    // to write back only the polygon number and drop the rest of the table.
+    const budget = Object.assign({}, row.agkBudget || {}, { max_triangles: tris });
+    const low = Number((row.querySelector("input[data-kind=size-min]") || {}).value || 0);
+    const high = Number((row.querySelector("input[data-kind=size-max]") || {}).value || 0);
+    if (low > 0 || high > 0) budget.size = [low, high];
+    else delete budget.size;
+    tags[name] = budget;
   }
   return tags;
 }
+
+const sizeValue = (budget, index) => {
+  const size = Array.isArray(budget.size) ? budget.size : [];
+  return Number(size[index] || 0) > 0 ? String(Number(size[index])) : "";
+};
 
 function renderTags(tags) {
   const body = $("tags");
   body.innerHTML = "";
   const entries = Object.entries(tags || {});
   if (!entries.length) {
-    body.innerHTML = `<tr class="empty-row"><td colspan="3" class="sub">`
+    body.innerHTML = `<tr class="empty-row"><td colspan="4" class="sub">`
       + `No categories - every asset uses the project default. Add one below `
       + `(the folder or filename prefix, e.g. <code>actors</code>).</td></tr>`;
     return;
@@ -490,7 +502,13 @@ function renderTags(tags) {
       <td><input data-kind="name" value="${escapeHtml(name)}"></td>
       <td class="num"><input data-kind="tris" type="number" min="1" step="1"
            value="${Number(budget.max_triangles || 1)}"></td>
+      <td class="num size"><input data-kind="size-min" type="number" min="0" step="any"
+           placeholder="min" title="smallest the largest side may be, in metres"
+           value="${sizeValue(budget, 0)}"><span class="sub">to</span><input data-kind="size-max"
+           type="number" min="0" step="any" placeholder="max"
+           title="largest the largest side may be, in metres" value="${sizeValue(budget, 1)}"></td>
       <td class="num"><button type="button" class="small ghost" data-remove>remove</button></td>`;
+    row.agkBudget = budget;
     row.querySelector("[data-remove]").addEventListener("click", () => {
       row.remove();
       markDirty();

@@ -33,7 +33,7 @@ from agk_gate.readers import (
     mesh_name_problem, texture_name_problem,
 )
 from agk_gate.gate import (
-    missing_references, orphaned_files, resolve_references,
+    LIBRARY_MARKER, library_folder, missing_references, orphaned_files, resolve_references,
 )
 
 
@@ -132,11 +132,22 @@ def suggest_naming(root: Path, recursive: bool = True) -> str:
 # --- #
 
 
-def run_audit(root: Path, scope=None) -> int:
+#: Orphans in one folder before the audit suggests it may be a library.
+LIBRARY_HINT_AT = 10
+#: ... when they are at least this share of the textures there.
+LIBRARY_HINT_SHARE = 0.8
+#: Hints printed before "... and N more".
+HINTS_SHOWN = 5
+
+
+def run_audit(root: Path, scope=None, libraries=()) -> int:
     """Report broken references and orphaned textures across a repository.
 
     Exit 0 when the repository is clean, 1 when anything is wrong - a folder that
     looks shut but is missing its textures is exactly the failure this catches.
+    Textures in a library (``libraries`` globs from [filters] libraries, or a
+    folder holding an .agklibrary file) are counted apart, not as orphans: a
+    texture set waiting to be picked is not a mistake (15 Dec 2026).
     """
     # The project's .agkignore and --include decide which meshes are reported,
     # as they decide which a scan checks.
@@ -161,22 +172,78 @@ def run_audit(root: Path, scope=None) -> int:
         print(f"           {len(group) - 1} extra cop{'y' if len(group) == 2 else 'ies'}, "
               f"{_size(size * (len(group) - 1))} on disk; keep one and point the others at it")
 
-    orphans = orphaned_files(root, scope)
+    in_library: list = []
+    orphans = orphaned_files(root, scope, libraries, in_library)
     for orphan in orphans:
         try:
             relative = orphan.relative_to(root)
         except ValueError:       # pragma: no cover - outside the root
             relative = orphan
         print(f"ORPHAN  {relative}")
+    by_library: dict = {}
+    for texture in in_library:
+        folder = library_folder(texture, root, libraries)
+        by_library[folder] = by_library.get(folder, 0) + 1
+    for folder, count in sorted(by_library.items(), key=lambda item: str(item[0])):
+        shown = _relative(folder, root).as_posix() if folder != root else "."
+        print(f"LIBRARY  {shown}/   {count:,} texture(s) no model uses (a library: not orphans)")
+    # A folder full of unused textures and no models is usually a library
+    # nobody marked: say how, once per folder, under the list.
+    hints = _library_hints(root, orphans, scope)
 
     referenced = sum(len(resolve_references(asset)) for asset in assets)
+    if hints:
+        print()
+        for folder, count in hints[:HINTS_SHOWN]:
+            shown = _relative(folder, root).as_posix() if folder != root else "."
+            print(f"HINT  {shown}/ has {count:,} texture(s) no model uses: if it is a texture "
+                  f"library, put an empty {LIBRARY_MARKER} file in it (or add \"{shown}\" to "
+                  "[filters] libraries) and its textures are not counted as orphans")
+        if len(hints) > HINTS_SHOWN:
+            print(f"HINT  ... and {len(hints) - HINTS_SHOWN} more folder(s) like it")
     print()
     print(f"{len(assets):,} mesh file(s), {referenced:,} reference(s), "
           f"{broken_total:,} broken, {len(orphans):,} orphaned texture(s), "
-          f"{sum(len(group) - 1 for _, group, _ in duplicates):,} duplicate texture(s)")
+          f"{sum(len(group) - 1 for _, group, _ in duplicates):,} duplicate texture(s)"
+          + (f", {len(in_library):,} in libraries" if in_library else ""))
     # Duplicates are waste, not damage (two packs may ship the same image on
     # purpose), so they are reported but do not fail the audit.
     return 1 if (broken_total or orphans) else 0
+
+
+def _library_hints(root: Path, orphans: list, scope=None) -> list:
+    """[(folder, orphans under it)] for the highest folders that hold
+    LIBRARY_HINT_AT or more orphans, which are most (LIBRARY_HINT_SHARE) of
+    the textures there: a folder of sets kept for picking, perhaps with a few
+    test models of its own (TextureGenerator writes those)."""
+    root = Path(root)
+    orphan_counts: dict = {}
+    texture_counts: dict = {}
+
+    def add(counts: dict, path: Path) -> None:
+        try:
+            parts = path.relative_to(root).parts[:-1]
+        except ValueError:       # pragma: no cover
+            return
+        # Not the scanned folder itself: marking it would hide every orphan.
+        for depth in range(1, len(parts) + 1):
+            folder = root.joinpath(*parts[:depth])
+            counts[folder] = counts.get(folder, 0) + 1
+
+    for orphan in orphans:
+        add(orphan_counts, orphan)
+    for path in walk_files(root, enter=scope.walk_folder if scope else None):
+        if path.suffix.lower() in TEXTURE_SUFFIXES:
+            add(texture_counts, path)
+    found = []
+    for folder in sorted(orphan_counts, key=lambda item: len(item.parts)):
+        count = orphan_counts[folder]
+        if count < LIBRARY_HINT_AT or count < LIBRARY_HINT_SHARE * texture_counts.get(folder, count):
+            continue
+        if any(folder == chosen or chosen in folder.parents for chosen, _ in found):
+            continue
+        found.append((folder, count))
+    return found
 
 
 def _relative(path: Path, root: Path) -> Path:

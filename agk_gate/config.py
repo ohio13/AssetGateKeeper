@@ -70,6 +70,11 @@ class Budget:
     # Folders to check, as globs relative to the scanned folder (MM_*, Art/**).
     # From [filters] include. Empty = everything (see agk_gate/scope.py).
     include: tuple[str, ...] = ()
+    # Texture libraries: folders whose textures are there to be picked from, so
+    # --audit does not call them orphans when no model uses them. Globs relative
+    # to the scanned folder, from [filters] libraries; a folder holding an
+    # .agklibrary file counts too (agk_gate/audit.py).
+    libraries: tuple[str, ...] = ()
 
     # - reference & hierarchy auditing - #
     # On by default: a .gltf pointing at a texture nobody shipped is broken in
@@ -130,6 +135,17 @@ class Budget:
     texel_density_min: float = 0.0
     texel_density_max: float = 0.0
     texel_texture: int = 1024             # assumed texture size when the mesh names none
+
+    # - real-world size (15 Dec 2026): the largest side of the placed model, in
+    # metres; 0 = no limit on that side. [mesh] size = [min, max], per category
+    # in [tags.<name>]. A model 100x too big is a unit mix-up, and is named. - #
+    size_min: float = 0.0
+    size_max: float = 0.0
+    # The unit of files that carry none (OBJ, PLY, STL, OFF): [mesh] units.
+    mesh_units: str = "m"
+    # Below 1 mm or above 10 km a model is almost certainly in the wrong unit:
+    # a note on every mesh unless [mesh] size_check = "off".
+    size_check: str = "warn"
 
     # - LODs and collision ([lod], [collision]); every one off by default - #
     # LOD levels: FBX LOD groups, glTF MSFT_lod, or _LOD0/_LOD1 names.
@@ -282,9 +298,10 @@ class Budget:
         filters = document.get("filters") or {}
         if not isinstance(filters, dict):
             raise ConfigError("[filters] must be a table")
-        _reject_unknown(filters, ("exclude", "include"), "[filters]")
+        _reject_unknown(filters, ("exclude", "include", "libraries"), "[filters]")
         exclude = _read_strings(filters, "exclude", "[filters]") if "exclude" in filters else None
         include = _read_strings(filters, "include", "[filters]") if "include" in filters else None
+        libraries = _read_strings(filters, "libraries", "[filters]") if "libraries" in filters else None
 
         mesh = document.get("mesh", {})
         texture = document.get("texture", {})
@@ -300,7 +317,7 @@ class Budget:
                                "audit_transforms", "require_indexed",
                                "pivot_tolerance", "transform_epsilon", "max_mb",
                                "texel_density", "texel_texture", "lightmap_uv",
-                               "depth_index_buffer"), "[mesh]")
+                               "depth_index_buffer", "size", "units", "size_check"), "[mesh]")
         _reject_unknown(texture, ("max_edge", "power_of_two", "naming", "suffixes",
                                   "pbr", "pbr_floor", "pbr_ceiling", "pbr_suffixes",
                                   "max_mb", "format", "normal_format", "n64_tmem",
@@ -388,6 +405,7 @@ class Budget:
             ),
             exclude=defaults.exclude if exclude is None else exclude,
             include=defaults.include if include is None else include,
+            libraries=defaults.libraries if libraries is None else libraries,
             pbr_check=defaults.pbr_check if pbr_check is None else pbr_check,
             n64_tmem=defaults.n64_tmem if n64_tmem is None else n64_tmem,
             normal_check=defaults.normal_check if normal_check is None else normal_check,
@@ -462,6 +480,27 @@ def _read_memory(mesh: dict, texture: dict) -> dict:
     texel_texture = _read_int(mesh, "texel_texture", "[mesh]", minimum=1)
     if texel_texture is not None:
         found["texel_texture"] = texel_texture
+    if "size" in mesh:
+        value = mesh["size"]
+        if (not isinstance(value, (list, tuple)) or len(value) != 2
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0
+                       or not math.isfinite(v) for v in value)
+                or (value[1] and float(value[0]) > float(value[1])) or not (value[0] or value[1])):
+            raise ConfigError("[mesh].size must be [min, max]: the largest side in metres, "
+                              f"0 for no limit on one side (e.g. [0.3, 2.0]), got {value!r}")
+        found["size_min"], found["size_max"] = float(value[0]), float(value[1])
+    if "units" in mesh:
+        from agk_gate.readers import UNIT_METRES
+        value = mesh["units"]
+        if not isinstance(value, str) or value.lower() not in UNIT_METRES:
+            raise ConfigError('[mesh].units must be "m", "cm", "mm", "in" or "ft" (the unit of '
+                              f"OBJ, PLY, STL and OFF files, which carry none), got {value!r}")
+        found["mesh_units"] = value.lower()
+    if "size_check" in mesh:
+        value = mesh["size_check"]
+        if value not in ("warn", "off"):
+            raise ConfigError(f'[mesh].size_check must be "warn" or "off", got {value!r}')
+        found["size_check"] = value
     for key, field in (("lightmap_uv", "mesh_lightmap_uv"),
                        ("depth_index_buffer", "mesh_depth_index_buffer")):
         value = _read_bool(mesh, key, "[mesh]")
@@ -585,7 +624,10 @@ def is_normal_name(path: Path) -> bool:
     if stem.endswith(("_normal", "_nrm", "_n")) or "_normal_" in stem:
         return True
     # A name that says which green it holds: _nor_gl, _Normal_DX, _nrmGL...
-    return bool(re.search(r"_(?:normal|nrm|nor|n)_?(?:gl|ogl|opengl|dx|directx)$", stem))
+    # and may end in an index or a resolution: _nor_gl_4k, _N_02.
+    # The number needs its own separator: "_n64" is an N64 texture, not a normal map.
+    return bool(re.search(r"_(?:normal|nrm|nor|n)(?:_?(?:gl|ogl|opengl|dx|directx))?(?:[_\-]\d+k?)?$",
+                          stem))
 
 
 def texture_memory_bytes(width: int, height: int, format_name: str, mips: bool = True) -> int:
@@ -804,7 +846,9 @@ def _read_str(table: dict, key: str, where: str) -> Optional[str]:
 # a *compression* preset (what this platform can afford), not a place to switch
 # auditing rules off per platform.
 PLATFORM_KEYS = ("max_triangles", "max_material_slots", "max_texture_edge",
-                 "max_bone_influences", "max_uv_channels")
+                 "max_bone_influences", "max_uv_channels",
+                 # [tags.door] size = [1.8, 3.0]: how big a thing of this kind is.
+                 "size")
 
 # A second, narrower whitelist for *physical* strictness, expressed as nested
 # tables so the flat namespace stays budget-only:
@@ -816,7 +860,7 @@ PLATFORM_KEYS = ("max_triangles", "max_material_slots", "max_texture_edge",
 # require_indexed, pbr, naming). A profile may tighten a threshold; it may never
 # make a check disappear - that would let one platform ship unaudited assets.
 PLATFORM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
-    "mesh": ("pivot_tolerance", "transform_epsilon", "max_mb"),
+    "mesh": ("pivot_tolerance", "transform_epsilon", "max_mb", "size", "units"),
     "texture": ("pbr_floor", "pbr_ceiling", "max_mb", "format", "normal_format"),
     # [platforms.mobile.skeleton] max_bones_per_section = 75: the bone limits
     # are what differ between targets.

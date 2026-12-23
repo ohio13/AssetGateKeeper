@@ -21,8 +21,8 @@ from typing import Optional, Sequence
 from urllib.parse import unquote
 
 from agk_gate.common import (
-    GLB_JSON_CHUNK, GLB_MAGIC, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, np,
-    TEXTURE_FORMATS, trimesh,
+    GLB_JSON_CHUNK, GLB_MAGIC, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG,
+    NORMAL_CONVENTION_TAGS, NORMAL_WORDS, np, TEXTURE_FORMATS, trimesh,
 )
 from agk_gate.usd import USD_SUFFIXES, UsdUnavailable, read_usd
 from agk_gate.config import (
@@ -1270,6 +1270,86 @@ def mesh_facts(path: Path, assumed_texture: int = 1024) -> dict:
             "assumed_texture": 0 in textures}
 
 
+#: Lengths in metres, by the names rules.toml and trimesh use for units.
+UNIT_METRES = {"m": 1.0, "meter": 1.0, "meters": 1.0, "metre": 1.0, "metres": 1.0,
+               "cm": 0.01, "centimeter": 0.01, "centimeters": 0.01, "centimetre": 0.01,
+               "mm": 0.001, "millimeter": 0.001, "millimeters": 0.001, "millimetre": 0.001,
+               "micron": 1e-6, "in": 0.0254, "inch": 0.0254, "inches": 0.0254,
+               "ft": 0.3048, "foot": 0.3048, "feet": 0.3048, "km": 1000.0}
+
+
+def mesh_size(path: Path, unitless: str = "m") -> tuple:
+    """((x, y, z) of the placed model's bounding box in metres, where the unit came from).
+
+    glTF is metres by its specification; an FBX says its unit (UnitScaleFactor),
+    a USD stage its metersPerUnit, a 3MF or Collada file its unit; OBJ, PLY, STL
+    and OFF say nothing, so ``unitless`` ([mesh] units) is used. Collision
+    shapes are left out, as everywhere else."""
+    import numpy as np
+    suffix = path.suffix.lower()
+    if suffix in FBX_SUFFIXES:
+        from agk_gate.common import engine_module
+        info = engine_module("fbx_preview")._collect(path)["info"]
+        low, high = (np.asarray(corner, np.float64) for corner in info["bounds"])
+        return tuple(float(v) for v in high - low), "the FBX's own unit"
+    scene = render_scene(path, load_scene(path))
+    bounds = getattr(scene, "bounds", None)
+    if bounds is None:
+        raise AssetError("no geometry to measure")
+    extent = np.asarray(bounds[1], np.float64) - np.asarray(bounds[0], np.float64)
+    if suffix in USD_SUFFIXES:
+        scale, said = usd_summary(path).meters_per_unit, "the stage's metersPerUnit"
+    elif suffix in GLTF_SUFFIXES:
+        scale, said = 1.0, "metres (glTF)"
+    elif str(getattr(scene, "units", "") or "").lower() in UNIT_METRES:
+        scale, said = UNIT_METRES[str(scene.units).lower()], f"the file's unit ({scene.units})"
+    else:
+        scale = UNIT_METRES.get(str(unitless).lower(), 1.0)
+        said = f"[mesh] units = \"{unitless}\" ({suffix} files carry no unit)"
+    return tuple(float(v) * scale for v in extent), said
+
+
+#: Unit mix-ups: (factor, smaller unit, larger unit). Numbers written in the
+#: smaller unit and read in the larger make a model ``factor`` times too big;
+#: the other way round, that many times too small.
+UNIT_MIXUPS = ((100.0, "centimetres", "metres"), (1000.0, "millimetres", "metres"),
+               (10.0, "millimetres", "centimetres"), (39.37, "inches", "metres"),
+               (3.281, "feet", "metres"), (2.54, "inches", "centimetres"))
+
+
+def size_problem(dims: tuple, low: float, high: float, said: str, limits: str = "") -> str:
+    """The FAILED line when the model's largest side is outside [low, high] metres
+    (0 = no limit on that side), with the unit mix-up that would explain it.
+    ``limits`` replaces "the N maximum/minimum" (the gate's sanity range)."""
+    largest = max(dims) if dims else 0.0
+    if (not low or largest >= low) and (not high or largest <= high):
+        return ""
+    shown = " x ".join(_metres(value) for value in dims)
+
+    def fits(value: float) -> bool:
+        return (not low or value >= low) and (not high or value <= high)
+
+    if high and largest > high:
+        wrong = f"largest side {_metres(largest)} is above " + (limits or f"the {_metres(high)} maximum")
+        guess = next((f"; {factor:g}x too big: written in {small}, read as {big}?"
+                      for factor, small, big in UNIT_MIXUPS if fits(largest / factor)), "")
+    else:
+        wrong = f"largest side {_metres(largest)} is below " + (limits or f"the {_metres(low)} minimum")
+        guess = next((f"; {factor:g}x too small: written in {big}, read as {small}?"
+                      for factor, small, big in UNIT_MIXUPS if fits(largest * factor)), "")
+    return f"{wrong} ({shown}, units from {said}){guess}"
+
+
+def _metres(value: float) -> str:
+    if value >= 1000:
+        return f"{value / 1000:,.3g} km"
+    if value >= 1:
+        return f"{value:,.3g} m"
+    if value >= 0.01:
+        return f"{value * 100:.3g} cm"
+    return f"{value * 1000:.3g} mm"
+
+
 def count_uv_channels(path: Path) -> int:
     """Number of distinct texture-coordinate sets (TEXCOORD_n / OBJ vt / FBX UV layers)."""
     suffix = path.suffix.lower()
@@ -2349,11 +2429,18 @@ def is_power_of_two(value: int) -> bool:
 
 
 def _suffix_token(suffix: str) -> str:
-    """``_BaseColor`` -> a pattern that also accepts base_color, base-color, basecolor."""
+    """``_BaseColor`` -> a pattern that also accepts base_color, base-color, basecolor.
+
+    A normal-map suffix may be followed by the way its green points
+    (``_Normal_DX``, ``_nor_gl``, ``_N_OpenGL``): TextureGenerator, Substance and
+    Quixel export both versions side by side under such names."""
     words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", suffix.strip("_- ."))
     if not words:
         words = [suffix.strip("_- .")]
-    return r"[_\-.]?".join(re.escape(word) for word in words)
+    token = r"[_\-.]?".join(re.escape(word) for word in words)
+    if suffix.strip("_- .").lower() in NORMAL_WORDS:
+        token += r"(?:[_\-.]?(?:" + "|".join(NORMAL_CONVENTION_TAGS) + "))?"
+    return token
 
 
 def build_naming_pattern(suffixes: Sequence[str]) -> Optional[re.Pattern[str]]:
@@ -2362,12 +2449,13 @@ def build_naming_pattern(suffixes: Sequence[str]) -> Optional[re.Pattern[str]]:
     Separators inside a suffix are optional (``_BaseColor`` matches
     ``_base_color``), the suffix itself may follow ``_`` ``-`` or ``.``, and a
     trailing index is tolerated (``_Albedo_02``) because exported atlases and
-    variant sets legitimately number their maps.
+    variant sets legitimately number their maps, and so is a resolution
+    (``_diff_4k``, ``_Normal_2K``) as Poly Haven and Quixel name their downloads.
     """
     tokens = [_suffix_token(suffix) for suffix in suffixes if suffix.strip("_- .")]
     if not tokens:
         return None
-    return re.compile(rf"[_\-.](?:{'|'.join(tokens)})(?:[_\-]?\d+)?$", re.IGNORECASE)
+    return re.compile(rf"[_\-.](?:{'|'.join(tokens)})(?:[_\-]?\d+k?)?$", re.IGNORECASE)
 
 
 def _starts_with_any(name: str, prefixes: Sequence[str]) -> bool:

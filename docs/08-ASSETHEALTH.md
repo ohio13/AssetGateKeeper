@@ -73,6 +73,17 @@ Everything has a JSON twin under `/api/` (`/api/summary`, `/api/rules`,
 `/api/events`, `/api/analytics`) so a wallboard or another tool can read the same
 numbers without scraping.
 
+### Passed with notes (15 Dec 2026)
+
+The gate's notes (warnings) are stored with each verdict: a normal map whose green
+points the wrong way for your engine, a packed mask that was never packed, an
+animated GIF, a model whose size says the unit is wrong. They do not fail a file,
+so they never showed on a page that lists failures. The dashboard now has a
+**Passed with notes** panel (newest verdict per file, until a newer verdict has no
+notes) and a card counting them; a failure's notes are listed under its reasons;
+an asset page's history shows them per run. PostgreSQL: run migration
+`0004_verdict_warnings` (`agk-enterprise migrate --dsn $AGK_DB_URL --apply`).
+
 ### `/asset` - one asset, everything about it (17 Nov 2026)
 
 Every file name in the dashboard's lists and the audit pages links to the asset's

@@ -335,6 +335,75 @@ with sync_playwright() as playwright:
     expect("a TGA is converted to PNG for preview, and says so",
            "converted to PNG" in page.locator("#texture-caption").inner_text(),
            page.locator("#texture-caption").inner_text())
+
+    print("4b. the texture previewer: tiled, channels, a lit sphere with its set (15 Dec 2026)")
+    import io as _pio
+    from PIL import Image as _PImage
+
+    def _png(colour, size=(64, 64)):
+        buffer = _pio.BytesIO()
+        _PImage.new("RGB", size, colour).save(buffer, format="PNG")
+        return buffer.getvalue()
+    set_ids = {name: aws.create_asset(db, data, f"T_Slab_{name}.png", _png(colour))["id"]
+               for name, colour in (("BaseColor", (150, 120, 90)), ("Normal_DX", (128, 128, 255)),
+                                    ("ORM", (255, 180, 0)))}
+    page.reload()
+    page.wait_for_selector(f'#asset-list .asset[data-id="{set_ids["BaseColor"]}"]', state="attached",
+                           timeout=15000)
+    if page.locator("button.filter[data-filter='textures']").get_attribute("class").find("active") < 0:
+        page.click("button.filter[data-filter='textures']")
+    pick(set_ids["BaseColor"])
+    page.wait_for_function("() => document.getElementById('texture-img').naturalWidth > 0", timeout=10000)
+    expect("a texture says how many more maps of its set are in the library",
+           "2 more maps of this set" in page.locator("#texture-caption").inner_text(),
+           page.locator("#texture-caption").inner_text())
+    page.click("[data-texture-mode=tiled]")
+    expect("Tiled repeats it 3 x 3",
+           page.locator("#texture-tiled").is_visible() and not page.locator("#texture-img").is_visible()
+           and "33.333%" in page.locator("#texture-tiled").evaluate("el => el.style.backgroundSize"))
+    pick(set_ids["ORM"])
+    page.wait_for_function("() => document.getElementById('texture-img').naturalWidth > 0", timeout=10000)
+    expect("another texture opens as an image again", page.locator("#texture-img").is_visible())
+    page.click("[data-texture-mode=channels]")
+    _channels = page.locator("#texture-channels")
+    page.wait_for_function("() => document.getElementById('texture-channels').naturalWidth > 0", timeout=10000)
+    _probe = _channels.evaluate("""img => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+        const c = canvas.getContext('2d');
+        c.drawImage(img, 0, 0);
+        const w = (canvas.width - 8) / 2, label = Math.max(13, Math.round(w / 18)) + 10;
+        const at = (x, y) => Array.from(c.getImageData(x, y, 1, 1).data).slice(0, 3);
+        return {red: at(10, label + 10), green: at(w + 8 + 10, label + 10),
+                blue: at(10, (canvas.height - 8) / 2 + label + 8 + 10), width: canvas.width};
+    }""")
+    expect("Channels shows red, green and blue apart, as grey (an ORM: 255, 180, 0)",
+           _channels.is_visible() and _probe["red"] == [255, 255, 255]
+           and _probe["green"] == [180, 180, 180] and _probe["blue"] == [0, 0, 0], _probe)
+    page.click("[data-texture-mode=sphere]")
+    page.wait_for_selector("#sphere-bar:not([hidden])", timeout=15000)
+    _maps = page.locator("#sphere-maps").inner_text()
+    expect("Sphere puts the set on a lit sphere: the ORM, its base colour, its DirectX normal map",
+           "T_Slab_ORM.png (occlusion, roughness, metallic)" in _maps
+           and "T_Slab_BaseColor.png (base colour)" in _maps
+           and "T_Slab_Normal_DX.png (normal, DirectX)" in _maps
+           and not page.locator("#texture-view").is_visible(), _maps)
+    page.wait_for_timeout(800)
+    _shot = _PImage.open(_pio.BytesIO(page.locator("#canvas-host > canvas").screenshot())).convert("RGB")
+    _lit = list(_shot.getpixel((_shot.width // 2, _shot.height // 2)))
+    expect("... and it is drawn (the middle of the view is not the background)",
+           _lit != [13, 16, 22], _lit)
+    page.click("[data-sphere-repeat='4']")
+    expect("... tiled 4 times round, keeping the texture square",
+           page.evaluate("() => document.querySelector('[data-sphere-repeat=\\'4\\']').classList.contains('active')"))
+    page.click("#sphere-back")
+    expect("Back to image shows the flat image again",
+           page.locator("#texture-img").is_visible() and page.locator("#sphere-bar").is_hidden())
+    page.click("[data-texture-mode=sphere]")
+    page.wait_for_selector("#sphere-bar:not([hidden])", timeout=15000)
+    page.click("button.filter[data-filter='all']")
+    pick(ids["cube"])
+    expect("picking a model clears the sphere", page.locator("#sphere-bar").is_hidden())
     page.click("button.filter[data-filter='all']")
     pick(ids["cube"])
     expect("the texture view is cleared for a mesh", not page.locator("#texture-view").is_visible())
@@ -1130,6 +1199,25 @@ with sync_playwright() as playwright:
     admin.reload()
     admin.wait_for_function("() => document.getElementById('project-path').value !== ''", timeout=15000)
     expect("it does not come back once a project is set", admin.locator("#wizard").is_hidden())
+
+    print("11b. a category's size, and the keys the page does not show (15 Dec 2026)")
+    with open(game / "rules.toml", "a", encoding="utf-8") as handle:
+        handle.write("\n[tags.doors]\nmax_triangles = 900\nsize = [1.8, 3.0]\n"
+                     "\n[tags.doors.lod]\nmin_levels = 1\n")
+    admin.reload()
+    admin.wait_for_selector("#tags input[data-kind=size-max]", timeout=15000)
+    expect("the Categories table shows a category's size range",
+           admin.locator("#tags input[data-kind=size-min]").first.input_value() == "1.8"
+           and admin.locator("#tags input[data-kind=size-max]").first.input_value() == "3")
+    admin.fill("#tags input[data-kind=size-max] >> nth=0", "2.5")
+    admin.click("#save")
+    admin.wait_for_function(
+        "() => /saved|Saved/.test(document.body.innerText)", timeout=15000)
+    _saved = ahs.agk.parse_rules(game / "rules.toml")
+    _doors = (_saved.get("tags") or {}).get("doors") or {}
+    expect("Save writes the new size and keeps [tags.doors.lod] (it used to keep only the polygons)",
+           _doors.get("size") == [1.8, 2.5] and (_doors.get("lod") or {}).get("min_levels") == 1
+           and _doors.get("max_triangles") == 900, _doors)
     admin.close()
     first.shutdown()
     first.server_close()
