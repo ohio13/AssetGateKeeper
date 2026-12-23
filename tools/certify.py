@@ -40,6 +40,7 @@ SUITES = (
     ("test_mesh_health", "tests/test_mesh_health.py", (), "gate"),
     ("test_materials", "tests/test_materials.py", (), "gate"),
     ("test_engine_settings", "tests/test_engine_settings.py", (), "gate"),
+    ("test_animation", "tests/test_animation.py", (), "gate"),
     ("test_server", "tests/test_server.py", (), "gate"),
     ("test_admin", "tests/test_admin.py", (), "gate"),
     ("test_enterprise", "tests/test_enterprise.py", (), "gate"),

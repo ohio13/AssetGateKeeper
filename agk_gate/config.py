@@ -17,6 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
+from agk_gate.animation import TEMPLATES, template_bones
 from agk_gate.mesh_health import HEALTH_RULES
 from agk_gate.common import (
     DEFAULT_TEXTURE_SUFFIXES, LOG, NAMING_PRESETS, RULES_FILENAME, tomllib,
@@ -43,6 +44,8 @@ RULE_SEVERITY: dict[str, str] = {
     "degenerate": "fail", "references": "fail", "outside_references": "fail",
     "transforms": "fail", "lod": "fail", "collision": "fail", "skeleton": "fail",
     "lightmap": "fail",
+    # clips and bones (agk_gate/animation.py)
+    "animation": "warn", "animation_limits": "fail", "rig": "warn",
     # what the pixels say
     "normal_maps": "warn", "packed_masks": "warn", "animated_images": "warn",
     # what the materials say (agk_gate/materials.py)
@@ -77,6 +80,10 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("transforms", "Scale or rotation left on the object"), ("lod", "LOD rules"),
         ("collision", "Collision rules"), ("skeleton", "Skeleton rules"),
         ("lightmap", "Lightmap UV rules"))),
+    ("Animation and rigs", (
+        ("animation", "A clip that moves nothing, or a loop that does not close"),
+        ("animation_limits", "Clip length, rate, count and name rules"),
+        ("rig", "Two bones of one name, or a bone scaled to nothing"))),
     ("Mesh health", (
         ("broken_vertices", "Corrupt vertex positions"),
         ("unweighted", "Skinned vertices no bone moves"),
@@ -146,6 +153,16 @@ class Budget:
     # texture_suffixes / mesh_name_prefixes rules above.
     naming_conventions: tuple = ()
     degenerate_epsilon: float = 0.0       # optional extra: any area at or below this (units^2)
+
+    # - [animation] (agk_gate/animation.py); all off until written - #
+    anim_max_seconds: float = 0.0
+    anim_min_seconds: float = 0.0
+    anim_fps: float = 0.0
+    anim_max_clips: int = 0
+    anim_name_prefixes: tuple[str, ...] = ()
+    anim_require: bool = False
+    # [skeleton] template / required_bones: bones a skinned mesh must have.
+    required_bones: tuple[str, ...] = ()
 
     # Unreal's Nanite ([mesh] nanite = true, usually for one category): the triangle
     # budget of a static mesh is nanite_max_triangles, because Nanite draws only
@@ -421,6 +438,12 @@ class Budget:
                     or self.single_root_bone)
 
     @property
+    def animation_checked(self) -> bool:
+        """Any [animation] rule is on."""
+        return bool(self.anim_max_seconds or self.anim_min_seconds or self.anim_fps
+                    or self.anim_max_clips or self.anim_name_prefixes or self.anim_require)
+
+    @property
     def lightmap_checked(self) -> bool:
         """Any [lightmap] rule is on (the lightmap UV set is only read then)."""
         return bool(self.lightmap_require or self.lightmap_inside_unit_square
@@ -438,7 +461,7 @@ class Budget:
         _reject_unknown(document, ("mesh", "texture", "server", "healer",
                                    "platforms", "platform", "tags", "tagging",
                                    "preset", "notify", "filters", "exceptions", "totals",
-                                   "naming", "lod", "collision", "skeleton", "lightmap",
+                                   "naming", "lod", "collision", "skeleton", "lightmap", "animation",
                                    "severity", "targets"),
                         "the rules file")
         filters = document.get("filters") or {}
@@ -708,6 +731,34 @@ def _read_structure(document: dict) -> dict:
     return found
 
 
+def _read_animation(table) -> dict:
+    """[animation]: limits on a file's clips, only the keys present."""
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise ConfigError("[animation] must be a table")
+    _reject_unknown(table, ("max_seconds", "min_seconds", "fps", "max_clips", "name_prefixes", "require"),
+                    "[animation]")
+    found: dict[str, object] = {}
+    for key, name in (("max_seconds", "anim_max_seconds"), ("min_seconds", "anim_min_seconds"),
+                      ("fps", "anim_fps")):
+        value = _read_float(table, key, "[animation]")
+        if value is not None:
+            if not math.isfinite(value) or value < 0:
+                raise ConfigError(f"[animation].{key} must be 0 (off) or more, got {value}")
+            found[name] = value
+    clips = _read_int(table, "max_clips", "[animation]", minimum=0)
+    if clips is not None:
+        found["anim_max_clips"] = clips
+    prefixes = _read_strings(table, "name_prefixes", "[animation]")
+    if prefixes is not None:
+        found["anim_name_prefixes"] = prefixes
+    require = _read_bool(table, "require", "[animation]")
+    if require is not None:
+        found["anim_require"] = require
+    return found
+
+
 def _read_skeleton_lightmap(document: dict) -> dict:
     """[skeleton] and [lightmap], only the keys present (the rest default to off).
 
@@ -731,8 +782,18 @@ def _read_skeleton_lightmap(document: dict) -> dict:
         raise ConfigError("[skeleton] must be a table")
     if not isinstance(lightmap, dict):
         raise ConfigError("[lightmap] must be a table")
-    _reject_unknown(skeleton, ("max_bones", "max_bones_per_section", "max_depth", "single_root"),
-                    "[skeleton]")
+    _reject_unknown(skeleton, ("max_bones", "max_bones_per_section", "max_depth", "single_root",
+                               "template", "required_bones"), "[skeleton]")
+    template = _read_str(skeleton, "template", "[skeleton]")
+    wanted: tuple = ()
+    if template:
+        if template.lower() not in TEMPLATES:
+            raise ConfigError(f"[skeleton].template must be one of {', '.join(TEMPLATES)}, got {template!r}")
+        wanted = template_bones(template.lower())
+    wanted += tuple(_read_strings(skeleton, "required_bones", "[skeleton]") or ())
+    if wanted:
+        found["required_bones"] = tuple(dict.fromkeys(wanted))
+    found.update(_read_animation(document.get("animation")))
     _reject_unknown(lightmap, ("require", "uv_channel", "inside_unit_square", "max_overlap",
                                "resolution"), "[lightmap]")
     for key, field in (("max_bones", "max_bones"), ("max_bones_per_section", "max_bones_per_section"),
@@ -1043,7 +1104,9 @@ PLATFORM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     "texture": ("pbr_floor", "pbr_ceiling", "max_mb", "format", "normal_format"),
     # [platforms.mobile.skeleton] max_bones_per_section = 75: the bone limits
     # are what differ between targets.
-    "skeleton": ("max_bones", "max_bones_per_section", "max_depth"),
+    "skeleton": ("max_bones", "max_bones_per_section", "max_depth", "template", "required_bones"),
+    # [tags.animations.animation] require = true: what a folder of clips must hold.
+    "animation": ("max_seconds", "min_seconds", "fps", "max_clips", "name_prefixes", "require"),
     # [platforms.mobile.lod] min_levels = 4, [tags.ui.lod] min_levels = 1: how
     # many levels a target needs, and how much each must save, differ by target.
     "lod": ("min_levels", "max_ratio"),

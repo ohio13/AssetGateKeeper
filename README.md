@@ -53,6 +53,8 @@ asset-gatekeeper path/to/Exports           # keep watching; a pop-up on each fai
 | | texture links that point at nothing | none allowed |
 | | textures packed inside the file | same rules as textures |
 | | mesh name prefix such as `SM_` | off |
+| | animation clips where nothing moves, or loops that do not close | a note |
+| | clip length, keys a second, names; the bones a rig must have | off |
 | | LOD levels, and how much each one saves | off |
 | | Unreal collision (`UCX_` hulls): present, named after the mesh, convex, how many | off |
 | `.png` `.tga` `.jpg` `.tif` `.webp` `.dds` `.bmp` `.gif` `.psd` `.exr` `.hdr` `.ktx` `.ktx2` | longest edge | 2,048 px |

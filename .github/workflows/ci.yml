@@ -128,6 +128,10 @@ jobs:
       - name: Engine settings suite
         run: python tests/test_engine_settings.py
 
+      # Clips and bones: every glTF and FBX is built in the test.
+      - name: Animation and rig suite
+        run: python tests/test_animation.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 
