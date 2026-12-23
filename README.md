@@ -48,18 +48,22 @@ asset-gatekeeper path/to/Exports           # keep watching; a pop-up on each fai
 | | bone weights per vertex | 4 |
 | | UV sets | 4 |
 | | flat or collapsed triangles | blocked (or `warn` / `allow`) |
+| | corrupt vertices, skin no bone moves | blocked |
+| | flipped faces, broken normals, missing UVs, duplicate faces, stray vertices | a note |
 | | texture links that point at nothing | none allowed |
 | | textures packed inside the file | same rules as textures |
 | | mesh name prefix such as `SM_` | off |
 | | LOD levels, and how much each one saves | off |
 | | Unreal collision (`UCX_` hulls): present, named after the mesh, convex, how many | off |
 | `.png` `.tga` `.jpg` `.tif` `.webp` `.dds` `.bmp` `.gif` `.psd` `.exr` `.hdr` `.ktx` `.ktx2` | longest edge | 2,048 px |
-| | power of two | on |
-| | name ends in a map name (`_BaseColor`, `_Normal`, `_ORM`, …) | on, 28 names |
+| | power of two | a note |
+| | name ends in a map name (`_BaseColor`, `_Normal`, `_ORM`, …) | a note |
+| | base colour a real surface could have | a note |
+| | normal maps for the wrong engine, masks never packed | a note |
 
 USD (`.usd` `.usda` `.usdc` `.usdz`) and Collada (`.dae`) need the free open-source readers that `Install_Extras.bat` adds. Closed formats that need the vendor's software (Maya `.mb`, 3ds Max `.max`, ZBrush `.ztl`, Substance `.spp`) are not read; the scan names them and says what to export.
 
-Every rule lives in a `rules.toml` next to the assets and can be changed per folder, per platform or per asset type. See the [rules reference](https://github.com/ohio13/AssetGateKeeper/blob/main/docs/05-RULES-REFERENCE.md).
+A note lets the asset through and says what was found. Each rule can fail, note or be off. Every rule lives in a `rules.toml` next to the assets and can be changed per folder, per platform or per asset type. See the [rules reference](https://github.com/ohio13/AssetGateKeeper/blob/main/docs/05-RULES-REFERENCE.md).
 
 Naming is yours to define: pick one or more ready-made conventions (`unreal`, `unity`, `gltf`, `substance`, `godot`), add your own prefixes, endings or a pattern, or run `asset-gatekeeper <folder> --suggest-naming` to have the tool learn a `[naming]` block from the files you already have.
 

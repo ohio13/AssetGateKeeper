@@ -57,8 +57,9 @@ Notes for extending
 * Material slots are counted from the file itself (glTF material indices, OBJ
   ``usemtl`` names), not from trimesh's object graph, so primitives that share a
   material are not double-counted.
-* Triangle counts are topology counts, not render cost. Instanced scenes count
-  once per unique geometry; a draw-call budget would be a different gate.
+* Triangle counts are topology counts, not render cost. A mesh placed
+  several times in one file counts every time (glTF, FBX): the engine imports,
+  or draws, every copy.
 """
 
 from __future__ import annotations
@@ -76,7 +77,7 @@ _sys.modules.setdefault("asset_gatekeeper", _sys.modules[__name__])
 import agk_gate.cli as _cli  # noqa: E402 - imports every part
 
 #: The parts in import order (agk_gate/__init__.py says what each holds).
-_PARTS = ("common", "config", "readers", "gate", "audit", "report", "cli")
+_PARTS = ("common", "mesh_health", "config", "readers", "gate", "audit", "report", "cli")
 for _part in _PARTS:
     globals().update({_name: _value for _name, _value in
                       vars(_sys.modules[f"agk_gate.{_part}"]).items()

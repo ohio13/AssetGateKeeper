@@ -223,8 +223,9 @@ try:
         text = "; ".join(verdict.problems)
         expect("a packed 4096 texture fails the 2048 limit",
                "embedded texture 'Big' 4096x16 exceeds the 2048x2048" in text, text)
-        expect("a packed 100x64 texture fails power-of-two",
-               "embedded texture 'image 2 of 2' 100x64 is not a power of two" in text, text)
+        expect("a packed 100x64 texture is noted: not a power of two",
+               "embedded texture 'image 2 of 2' 100x64 is not a power of two" in "; ".join(verdict.warnings),
+               verdict.warnings)
         expect("the stats count the packed textures", dict(verdict.stats).get("embedded_textures") == 2)
         document, blob = gltf_document(TRIANGLE, indices=[0, 1, 2],
                                        images=[{"uri": "data:image/png;base64,"
@@ -244,8 +245,9 @@ try:
         many_document["buffers"][0]["byteLength"] = len(many_blob)
         verdict = agk.Gatekeeper(agk.Budget()).check(write_glb(WORK / "SM_Many.glb", many_document, many_blob))
         expect("many packed textures become one line, not one each",
-               verdict.problems == ("6 embedded textures are not powers of two ('tex0' 100x64, "
-                                    "'tex1' 100x64, 'tex2' 100x64 and 3 more)",), verdict.problems)
+               verdict.passed and any(note.startswith("6 embedded textures are not powers of two ('tex0' 100x64, "
+                                    "'tex1' 100x64, 'tex2' 100x64 and 3 more)")
+                                    for note in verdict.warnings), verdict.warnings)
         ktx2 = b"\xabKTX 20\xbb\r\n\x1a\n" + struct.pack("<IIIII", 0, 1, 8192, 4096, 0) + b"\0" * 64
         expect("KTX2 size read from its header", agk.image_size_from_bytes(ktx2) == (8192, 4096))
     else:                                                   # pragma: no cover
@@ -324,8 +326,12 @@ try:
     budget = agk.load_rules(rules)[0]
     expect("read from [mesh] name_prefixes", budget.mesh_name_prefixes == ("SM_", "SK_"))
     verdict = agk.Gatekeeper(budget).check(plain)
-    expect("the gate fails a file without the prefix",
-           "mesh name 'Rock' does not start with SM_ or SK_" in verdict.problems, verdict.problems)
+    expect("the gate notes a file without the prefix",
+           verdict.passed and "mesh name 'Rock' does not start with SM_ or SK_" in verdict.warnings,
+           verdict.warnings)
+    expect('... and fails it with [severity] naming = "fail"',
+           "mesh name 'Rock' does not start with SM_ or SK_"
+           in agk.Gatekeeper(budget.with_severity(naming="fail")).check(plain).problems)
     good = write_gltf(WORK / "sm_Rock.gltf", document, blob)
     expect("case-insensitive", not any("mesh name" in p for p in agk.Gatekeeper(budget).check(good).problems))
     sys.path.insert(0, str(ROOT))

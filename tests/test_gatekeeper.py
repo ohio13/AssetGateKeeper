@@ -91,9 +91,12 @@ for value, expected in ((0, False), (1, True), (256, True), (512, True), (1024, 
 print("5. Rule outcomes (one line, all violations)")
 expect("bark_Albedo.png passes", not problems("bark_Albedo.png"))
 expect("bark_Normal_02.png passes", not problems("bark_Normal_02.png"))
-expect("atlas_max.png fails naming only", problems("atlas_max.png") == (
+# Names and power-of-two sizes are notes until a project says otherwise (23 Dec 2026).
+notes_of = lambda name: gate.check(DROP / name).warnings  # noqa: E731
+expect("atlas_max.png passes with a naming note only", not problems("atlas_max.png")
+       and notes_of("atlas_max.png") == (
     f"name does not end with a standard suffix ({agk.describe_suffixes(agk.Budget().texture_suffixes)})",),
-    str(problems("atlas_max.png")))
+    str(notes_of("atlas_max.png")))
 naming_pattern = agk.build_naming_pattern(agk.Budget().texture_suffixes)
 expect("a _BaseColor map passes naming", bool(naming_pattern.search("bark_BaseColor")))
 expect("an _ORM packed map passes naming", bool(naming_pattern.search("bark_ORM")))
@@ -101,7 +104,12 @@ expect("a numbered _BaseColor map passes naming",
        bool(naming_pattern.search("bark_BaseColor_02")))
 expect("hull_Albedo.png fails resolution only", len(problems("hull_Albedo.png")) == 1,
        str(problems("hull_Albedo.png")))
-expect("ui_icon.png reports 2 violations", len(problems("ui_icon.png")) == 2)
+expect("ui_icon.png passes with 2 notes", not problems("ui_icon.png")
+       and len(notes_of("ui_icon.png")) == 2, notes_of("ui_icon.png"))
+strict_names = agk.Gatekeeper(agk.Budget.from_mapping(
+    {"severity": {"naming": "fail", "power_of_two": "fail"}}))
+expect('... and fails on both with [severity] "fail"',
+       len(strict_names.check(DROP / "ui_icon.png").problems) == 2)
 expect("boss_statue.gltf reports 2 violations (tris + slots)", len(problems("boss_statue.gltf")) == 2)
 expect("crate_1mtl.obj passes", not problems("crate_1mtl.obj"))
 expect("crate_nomtl.obj passes", not problems("crate_nomtl.obj"))
@@ -111,10 +119,12 @@ expect("prop_crate.glb passes", not problems("prop_crate.glb"))
 print("6. Rule toggles")
 lenient = agk.Gatekeeper(agk.Budget(require_power_of_two=False))
 expect("--allow-npot silences POT failure",
-       not any("power of two" in p for p in lenient.check(DROP / "ui_icon.png").problems))
+       not any("power of two" in p for p in lenient.check(DROP / "ui_icon.png").problems
+               + lenient.check(DROP / "ui_icon.png").warnings))
 unchecked = agk.Gatekeeper(agk.Budget(enforce_texture_naming=False))
 expect("--no-naming silences naming failure",
-       not any("suffix" in p for p in unchecked.check(DROP / "atlas_max.png").problems))
+       not any("suffix" in p for p in unchecked.check(DROP / "atlas_max.png").problems
+               + unchecked.check(DROP / "atlas_max.png").warnings))
 tight = agk.Gatekeeper(agk.Budget(max_material_slots=1))
 expect("max_material_slots=1 rejects a 2-slot mesh",
        any("material slots" in p for p in tight.check(DROP / "prop_crate.glb").problems))
@@ -741,7 +751,7 @@ off_dir = heal_root / "off"
 off_dir.mkdir()
 off_png = make_png(off_dir / "stone_Albedo.png", (1000, 1000))
 before = digest(off_png)
-off_verdict = agk.Gatekeeper(heal_budget).check(off_png)
+off_verdict = agk.Gatekeeper(heal_budget.with_severity(power_of_two="fail")).check(off_png)
 expect("healing is off by default: the asset fails", not off_verdict.passed)
 expect("healing is off by default: the bytes are identical", digest(off_png) == before)
 expect("healing is off by default: no staging folder is created",
@@ -923,7 +933,8 @@ clobber_src = make_png(clobber_dir / "wall.png", (512, 512))
 clobber_target = make_png(clobber_dir / "wall_Albedo.png", (256, 256), (10, 200, 10))
 target_before = digest(clobber_target)
 clobber_verdict = agk.Gatekeeper(heal_budget, healer=healer_obj).check(clobber_src)
-expect("healing never clobbers an existing file", not clobber_verdict.passed)
+expect("healing never clobbers an existing file", not clobber_verdict.healed
+       and clobber_verdict.path == clobber_src and clobber_verdict.warnings, clobber_verdict)
 expect("the existing file is untouched", digest(clobber_target) == target_before)
 expect("the source is left as it was", clobber_src.exists())
 
@@ -1129,7 +1140,7 @@ def gate_run(*argv):
 code, out = gate_run(bark, "--heal", "--dry-run")
 expect("--heal --dry-run says what it would do", "--heal would: resized 1000x1000" in out
        and "--heal would: repoint 1 reference" in out, out[-400:])
-expect("... and writes nothing", digest(bark) == bark_before and code == 1
+expect("... and writes nothing", digest(bark) == bark_before and code == 0
        and not (cli_heal / ".agk-backups").exists())
 code, out = gate_run(bark, "--heal")
 expect("--heal heals one file, finding the project root above it",
@@ -1155,10 +1166,11 @@ code, out = gate_run(bark, "--heal", "--no-auto-heal")
 expect("--heal with --no-auto-heal is refused", code == 2, out[-200:])
 dark = cli_heal / "Textures" / "dark.png"
 Image.new("RGB", (1000, 1000), (0, 0, 0)).save(dark)
-code, out = gate_run(dark, "--heal")
+(cli_heal / "strict.toml").write_text('[severity]\nbase_colour = "fail"\n', encoding="utf-8")
+code, out = gate_run(dark, "--heal", "--rules", cli_heal / "strict.toml")
 expect("a heal that changes nothing says why (was silent at INFO)",
-       code == 1 and "not healed: the healed copy would still fail" in out
-       and "luminance" in out and "dark.png is unchanged" in out, out[-400:])
+       code == 0 and "not healed: the healed copy would still fail" in out
+       and "base colour" in out and "dark.png is unchanged" in out, out[-400:])
 
 code, out = gate_run(cli_heal, "--once", "--recursive", "--auto-heal")
 expect("--auto-heal says at startup what it may change, and who turned it on",
@@ -1212,7 +1224,7 @@ Image.open(g5 / "tmp_marker.png").convert("RGB").save(_jpg, quality=95)
 _jpg_before = digest(_jpg)
 _jv = agk.Gatekeeper(heal_budget, healer=_g5_healer).check(_jpg)
 expect("JPEG is not healed unless jpg = true, and says why",
-       not _jv.passed and digest(_jpg) == _jpg_before and "jpg = true" in _g5_healer.last_refusal,
+       not _jv.healed and _jv.warnings and digest(_jpg) == _jpg_before and "jpg = true" in _g5_healer.last_refusal,
        _g5_healer.last_refusal)
 _jpg_healer = agk.load_healer(heal_budget, agk.HealSettings(enabled=True, jpg=True), root=g5)
 _jv = agk.Gatekeeper(heal_budget, healer=_jpg_healer).check(_jpg)
@@ -1679,8 +1691,9 @@ class _NoHealer:
 
 
 _, _seen11, _ = _cached_run(healer=_NoHealer())
-expect("with healing on, failures are re-checked so the healer gets its chance; passes are reused",
-       _seen11 and set(_seen11) == {n for n, v in _v10.items() if not v.passed}, _seen11)
+expect("with healing on, failures (and names and sizes it could fix) are re-checked so the healer "
+       "gets its chance; passes are reused",
+       _seen11 and set(_seen11) == {n for n, v in _v10.items() if not v.passed} | {"ui_icon.png"}, _seen11)
 _doc = json.loads(_cache_file.read_text(encoding="utf-8"))
 (cache_dir / "Props" / "crate_nomtl_copy.obj").unlink()
 _cached_run()
@@ -2785,28 +2798,42 @@ make_png(pbr_dir / "grey_Albedo.png", (64, 64), (128, 128, 128))
 make_png(pbr_dir / "black_Normal.png", (64, 64), (0, 0, 0))
 make_png(pbr_dir / "black_Diffuse.png", (64, 64), (0, 0, 0))
 
-expect("a pure-black albedo is a PBR violation",
-       "below the PBR floor" in check(pbr_dir / "black_Albedo.png").reason,
-       check(pbr_dir / "black_Albedo.png").reason[:80])
-expect("a pure-white albedo is a PBR violation",
-       "above the PBR ceiling" in check(pbr_dir / "white_Albedo.png").reason,
-       check(pbr_dir / "white_Albedo.png").reason[:80])
-expect("a mid-grey albedo passes", check(pbr_dir / "grey_Albedo.png").passed,
-       check(pbr_dir / "grey_Albedo.png").reason[:80])
-expect("_Diffuse is checked the same way",
-       "below the PBR floor" in check(pbr_dir / "black_Diffuse.png").reason)
-expect("a normal map is not an albedo", check(pbr_dir / "black_Normal.png").passed,
-       check(pbr_dir / "black_Normal.png").reason[:80])
-expect("the violation names the measured luminance",
-       "0.000" in check(pbr_dir / "black_Albedo.png").reason)
-expect("pbr can be switched off",
-       check(pbr_dir / "black_Albedo.png", agk.Budget(pbr_check=False)).passed)
+def pbr_note(name, budget=None):
+    """What the gate notes about a base colour, or ""."""
+    verdict = check(pbr_dir / name, budget) if budget is not None else check(pbr_dir / name)
+    return "; ".join(note for note in verdict.warnings if "base colour" in note)
+
+
+expect("a pure-black albedo is noted: darker than charcoal, and it passes",
+       "below the 2% floor" in pbr_note("black_Albedo.png") and check(pbr_dir / "black_Albedo.png").passed,
+       pbr_note("black_Albedo.png"))
+expect("a pure-white albedo is noted: brighter than fresh snow",
+       "above the 87% ceiling" in pbr_note("white_Albedo.png"), pbr_note("white_Albedo.png"))
+expect('[severity] base_colour = "fail" makes it fail',
+       not check(pbr_dir / "black_Albedo.png",
+                 agk.Budget.from_mapping({"severity": {"base_colour": "fail"}})).passed)
+expect("a mid-grey albedo passes", not pbr_note("grey_Albedo.png"), pbr_note("grey_Albedo.png"))
+expect("_Diffuse is checked the same way", "below the 2% floor" in pbr_note("black_Diffuse.png"))
+expect("a normal map is not an albedo", not pbr_note("black_Normal.png"))
+expect("the note names the measured reflectance", "reflects 0.0% of the light" in pbr_note("black_Albedo.png"))
+expect("pbr can be switched off", not pbr_note("black_Albedo.png", agk.Budget(pbr_check=False)))
+# Measured materials (Epic's chart, linear): charcoal 0.02 is as dark as a real
+# surface gets and fresh snow 0.81 as bright; stored as sRGB that is 39 and 232.
+for value, said in ((36, True), (41, False), (232, False), (242, True)):
+    make_png(pbr_dir / f"v{value}_Albedo.png", (64, 64), (value,) * 3)
+    expect(f"sRGB {value} is {'noted' if said else 'fine'} (judged in linear light)",
+           bool(pbr_note(f"v{value}_Albedo.png")) is said, pbr_note(f"v{value}_Albedo.png"))
+_leaf = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+_leaf.paste((70, 110, 40, 255), (24, 24, 40, 40))
+_leaf.save(pbr_dir / "leaf_Albedo.png")
+expect("a leaf on see-through black is judged by the leaf", not pbr_note("leaf_Albedo.png"),
+       pbr_note("leaf_Albedo.png"))
 
 # Configurable thresholds, validated like everything else.
 (pbr_dir / "floor.toml").write_text("[texture]\npbr_floor = 0.6\n", encoding="utf-8")
 strict = agk.Budget.from_mapping(agk.parse_rules(pbr_dir / "floor.toml"))
 expect("a stricter floor catches mid-grey too",
-       "below the PBR floor" in check(pbr_dir / "grey_Albedo.png", strict).reason)
+       "below the 60% floor" in pbr_note("grey_Albedo.png", strict))
 (pbr_dir / "bad.toml").write_text("[texture]\npbr_floor = \"dark\"\n", encoding="utf-8")
 try:
     agk.Budget.from_mapping(agk.parse_rules(pbr_dir / "bad.toml"))
@@ -3082,11 +3109,13 @@ tag_verdict = tag_gate.check(boss / "boss.gltf")
 expect("the tag budget is what fails the asset",
        any("1,000 budget" in problem for problem in tag_verdict.problems),
        str(tag_verdict.problems))
-expect("an exact match produces no advisory", tag_verdict.warnings == ())
+expect("an exact match produces no advisory",
+       not any("tag" in note for note in tag_verdict.warnings), tag_verdict.warnings)
 typo_verdict = agk.Gatekeeper(agk.Budget(), tag_budgets=tag_budgets).check(typo_dir / "typo.gltf")
 expect("a fuzzy match applies the tag budget too",
        any("1,000 budget" in problem for problem in typo_verdict.problems))
-expect("and says so as a warning", len(typo_verdict.warnings) == 1, str(typo_verdict.warnings))
+expect("and says so as a warning",
+       sum("not a known tag" in note for note in typo_verdict.warnings) == 1, str(typo_verdict.warnings))
 expect("a warning never flips the verdict",
        typo_verdict.passed == (not typo_verdict.problems))
 strict_verdict = agk.Gatekeeper(agk.Budget(), tag_budgets=tag_budgets,

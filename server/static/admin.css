@@ -36,6 +36,15 @@ label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color:
 input, select { background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
   border-radius: 7px; padding: 8px 10px; font: inherit; font-size: 13px; min-width: 120px; }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* What each rule does: one row a rule, coloured by what it does now. */
+#severity-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 4px 28px; }
+.severity-group h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.severity-group label { flex-direction: row; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 4px 0 4px 10px; font-size: 13px; color: var(--text); border-left: 3px solid var(--line); }
+.severity-group label[data-level="fail"] { border-left-color: var(--bad); }
+.severity-group label[data-level="warn"] { border-left-color: var(--warn); }
+.severity-group label[data-level="off"] span { color: var(--muted); }
+.severity-group select { flex: none; width: 130px; padding: 5px 8px; }
 .checks { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
 .checks label { flex-direction: row; align-items: center; gap: 7px; font-size: 13px; color: var(--text); }
 .checks input { width: 15px; height: 15px; min-width: 0; accent-color: var(--accent); }

@@ -29,9 +29,9 @@ from agk_gate.common import (
     RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, trimesh, __version__, walk_files,
 )
 from agk_gate.config import (
-    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS, load_rules, MemoryTotal,
-    preset_summary, PRESETS, resolve_budget, resolve_exceptions, resolve_totals, run_init,
-    TAG_MODES, Verdict,
+    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS,
+    HEALABLE_NOTES, load_rules, MemoryTotal, preset_summary, PRESETS, resolve_budget,
+    resolve_exceptions, resolve_totals, run_init, TAG_MODES, Verdict,
 )
 from agk_gate.readers import (
     FBX_SUFFIXES, read_fbx,
@@ -180,19 +180,25 @@ class WatchWorker(threading.Thread):
 # Entry points
 # --- #
 
+def _said(budget: Budget, rule: str, switched_on: bool) -> str:
+    """on (it fails), notes (it only notes) or off."""
+    level = budget.severity_of(rule) if switched_on else "off"
+    return {"fail": "on", "warn": "notes", "off": "off"}[level]
+
+
 def describe_budget(budget: Budget) -> str:
     """One--line summary of the active rules, printed at startup."""
     return (
         f"tris<={budget.max_triangles:,}  "
         f"texture<={budget.max_texture_edge}px  "
-        f"pot={'on' if budget.require_power_of_two else 'off'}  "
+        f"pot={_said(budget, "power_of_two", budget.require_power_of_two)}  "
         f"materials<={budget.max_material_slots}  "
         f"influences<={budget.max_bone_influences}  "
         f"uvs<={budget.max_uv_channels}  "
-        f"degenerate={'allowed' if budget.allow_degenerate or budget.degenerate_mode == 'allow' else ('warned' if budget.degenerate_mode == 'warn' else 'blocked')}  "
-        f"naming={'on' if budget.enforce_texture_naming else 'off'}  "
-        f"refs={'checked' if budget.check_references else 'ignored'}  "
-        f"pbr={'on' if budget.pbr_check else 'off'}  "
+        f"degenerate={dict(fail="blocked", warn="warned", off="allowed")[budget.severity_of("degenerate")]}  "
+        f"naming={_said(budget, "naming", budget.enforce_texture_naming)}  "
+        f"refs={dict(fail="checked", warn="noted", off="ignored")[budget.severity_of("references") if budget.check_references else "off"]}  "
+        f"pbr={_said(budget, "base_colour", budget.pbr_check)}  "
         f"audit={'on' if budget.audit_transforms else 'off'}"
         + (f"  texture<={budget.max_texture_mb:g}MB({budget.texture_format})"
            if budget.max_texture_mb else "")
@@ -357,6 +363,11 @@ def rules_fingerprint(gatekeeper: "Gatekeeper") -> str:
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
 
+def _noted_fixable(verdict: Verdict) -> bool:
+    """Is a note left that the healer repairs (a name, a size)?"""
+    return any(getattr(note, "rule", "") in HEALABLE_NOTES for note in verdict.warnings)
+
+
 class VerdictCache:
     """``.agk-cache.json``: reuse the verdict of a file that has not changed.
 
@@ -365,7 +376,7 @@ class VerdictCache:
     and modification time as last run. A file whose time changed but whose bytes
     did not (a fresh checkout) is hashed, found identical and reused. Verdicts
     that are unreadable or healed are never stored; with healing on, a stored
-    failure is re-checked so the healer gets its chance.
+    failure, or a note it could fix, is re-checked so the healer gets its chance.
     """
 
     def __init__(self, path: Path, root: Path, fingerprint: str,
@@ -414,7 +425,7 @@ class VerdictCache:
             self.misses += 1
             return None
         verdict_data = entry.get("verdict") or {}
-        if verdict_data.get("problems") and not self.reuse_failures:
+        if (verdict_data.get("problems") or entry.get("fixable")) and not self.reuse_failures:
             self.misses += 1
             return None
         if entry.get("state") != state:
@@ -453,6 +464,8 @@ class VerdictCache:
             return
         self.entries[key] = {"state": state, "sha256": sha, "deps": deps,
                              "verdict": _verdict_to_json(verdict, self.root)}
+        if _noted_fixable(verdict):
+            self.entries[key]["fixable"] = True
         self.dirty = True
 
     def save(self) -> None:
@@ -2015,7 +2028,7 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
         reporter.close()
         if args.report:
             write_reports(args.report, reporter.verdicts, watch_dir)
-        if one_file and not verdict.healed and not verdict.passed:
+        if one_file and not verdict.healed and (_noted_fixable(verdict) or not verdict.passed):
             reason = getattr(healer, "last_refusal", "")
             if not any(note.startswith("--heal would:") for note in verdict.warnings):
                 LOG.warning("not healed: %s. %s is unchanged.",

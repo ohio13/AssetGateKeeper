@@ -407,6 +407,13 @@ def analyse(geometry, budget, notes: Optional[list] = None,
     """Problems for the node badge; *notes* collects what was left to the gate."""
     problems: list[str] = []
 
+    def judge(rule: str, message: str) -> None:
+        # The badge is a yellow warning either way; a rule that [severity]
+        # turned off says nothing.
+        look = getattr(budget, "severity_of", None)
+        if not callable(look) or look(rule) != "off":
+            problems.append(message)
+
     uncounted: list = []
     triangles = triangle_count(geometry, uncounted=uncounted)
     core = _core()
@@ -431,23 +438,23 @@ def analyse(geometry, budget, notes: Optional[list] = None,
         if _element_count(geometry) == 0:
             problems.append("geometry is empty (no points or primitives)")
     elif triangles > budget.max_triangles:
-        problems.append(f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
-                        f"(+{triangles - budget.max_triangles:,})")
+        judge("triangles", f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
+                           f"(+{triangles - budget.max_triangles:,})")
 
     slots = material_slots(geometry)
     if slots > budget.max_material_slots:
-        problems.append(f"{slots} material slots exceeds the {budget.max_material_slots} "
-                        f"slot budget (draw calls)")
+        judge("material_slots", f"{slots} material slots exceeds the {budget.max_material_slots} "
+                                f"slot budget (draw calls)")
 
     uvs = uv_channel_count(geometry)
     if uvs > budget.max_uv_channels:
-        problems.append(f"{uvs} UV channels exceeds the {budget.max_uv_channels} channel limit")
+        judge("uv_channels", f"{uvs} UV channels exceeds the {budget.max_uv_channels} channel limit")
 
     if not budget.allow_degenerate:
         degenerate = degenerate_prim_count(geometry, budget.degenerate_epsilon)
         if degenerate:
-            problems.append(f"{degenerate:,} degenerate prims (zero area) - Nanite and ray "
-                            f"tracing compute garbage from these")
+            judge("degenerate", f"{degenerate:,} degenerate prims (zero area) - Nanite and ray "
+                                f"tracing compute garbage from these")
 
     if wanted:
         problems.extend(structure_problems(geometry, budget, triangles, split, notes, node_name))

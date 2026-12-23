@@ -221,20 +221,30 @@ def degenerate_face_count(transform: str, epsilon: float = 1e-9) -> int:
 # Rules
 # --------------------------------------------------------------------------- #
 
-def check_node(transform: str, budget) -> list[str]:
+def check_node(transform: str, budget, notes: Optional[list] = None) -> list[str]:
+    """What fails this mesh. ``notes`` collects what is only noted: a rule that
+    [severity] sets to "warn" (names, by default)."""
     problems: list[str] = []
+
+    def judge(rule: str, message: str) -> None:
+        look = getattr(budget, "severity_of", None)
+        level = look(rule) if callable(look) else "fail"      # an older gate: it fails
+        if level == "fail":
+            problems.append(message)
+        elif level == "warn" and notes is not None:
+            notes.append(message)
 
     triangles = triangle_count(transform)
     if triangles == 0:
         problems.append("mesh contains no triangles (empty or corrupt)")
     elif triangles > budget.max_triangles:
-        problems.append(f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
-                        f"(+{triangles - budget.max_triangles:,})")
+        judge("triangles", f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
+                           f"(+{triangles - budget.max_triangles:,})")
 
     slots = material_slots(transform)
     if slots > budget.max_material_slots:
-        problems.append(f"{slots} material slots exceeds the {budget.max_material_slots} slot "
-                        f"budget (draw calls)")
+        judge("material_slots", f"{slots} material slots exceeds the {budget.max_material_slots} slot "
+                                f"budget (draw calls)")
 
     # Mesh names: the gate's own optional rule ([mesh] name_prefixes), so Maya,
     # Max, Blender, Unreal and the gate agree. It used to borrow the texture
@@ -242,22 +252,22 @@ def check_node(transform: str, budget) -> list[str]:
     naming = _import_engine().mesh_name_problem(transform.rsplit("|", 1)[-1].rsplit(":", 1)[-1],
                                                 budget)
     if naming:
-        problems.append(naming)
+        judge("naming", naming)
 
     uvs = uv_channel_count(transform)
     if uvs > budget.max_uv_channels:
-        problems.append(f"{uvs} UV channels exceeds the {budget.max_uv_channels} channel limit")
+        judge("uv_channels", f"{uvs} UV channels exceeds the {budget.max_uv_channels} channel limit")
 
     influences = max_bone_influences(transform)
     if influences > budget.max_bone_influences:
-        problems.append(f"{influences} bone weights on one vertex exceeds the "
-                        f"{budget.max_bone_influences} influence limit")
+        judge("bone_influences", f"{influences} bone weights on one vertex exceeds the "
+                                 f"{budget.max_bone_influences} influence limit")
 
     if not budget.allow_degenerate:
         degenerate = degenerate_face_count(transform, budget.degenerate_epsilon)
         if degenerate:
-            problems.append(f"{degenerate:,} degenerate faces (zero area) - Nanite and ray "
-                            f"tracing compute garbage from these")
+            judge("degenerate", f"{degenerate:,} degenerate faces (zero area) - Nanite and ray "
+                                f"tracing compute garbage from these")
     return problems
 
 
@@ -269,7 +279,8 @@ def run(rules_path: Optional[str] = None, show_dialog: bool = True):
         transforms = [node for node in (cmds.ls(type="transform", long=True) or [])
                       if cmds.listRelatives(node, shapes=True, type="mesh")]
 
-    results = [(node, check_node(node, budget)) for node in transforms]
+    noted: dict = {node: [] for node in transforms}
+    results = [(node, check_node(node, budget, noted[node])) for node in transforms]
     failed = [(node, problems) for node, problems in results if problems]
 
     print("=" * 70)
@@ -282,6 +293,8 @@ def run(rules_path: Optional[str] = None, show_dialog: bool = True):
                 print(f"   - {problem}")
         else:
             print(f"PASSED  {short}")
+        for note in noted[node]:
+            print(f"   note: {note}")
     print("=" * 70)
 
     if show_dialog:

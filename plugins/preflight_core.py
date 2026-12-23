@@ -52,6 +52,14 @@ class PreflightReport:
         if severity == "error":
             self.ok = False
 
+    def judge(self, budget: Any, rule: str, code: str, message: str) -> None:
+        """Add a finding the way the project's [severity] table treats its rule:
+        an error, a warning, or not at all."""
+        look = getattr(budget, "severity_of", None)
+        level = look(rule) if callable(look) else "fail"      # an older gate: it fails
+        if level != "off":
+            self.add("error" if level == "fail" else "warning", code, message)
+
     @property
     def errors(self) -> list[Finding]:
         return [f for f in self.findings if f.severity == "error"]
@@ -229,21 +237,21 @@ def assess(asset: str = "untitled", triangles: Optional[int] = None,
                        "mesh has no triangles: an empty collection or a failed export")
         elif limit and triangles > limit:
             over = triangles - limit
-            report.add("error", "tri_budget",
+            report.judge(budget, "triangles", "tri_budget",
                        f"{triangles:,} triangles exceeds the {limit:,} budget "
                        f"(+{over:,}); decimate or move it to a tag with a bigger budget")
 
     if materials is not None and budget is not None:
         limit = int(getattr(budget, "max_material_slots", 0) or 0)
         if limit and materials > limit:
-            report.add("error", "mat_budget",
+            report.judge(budget, "material_slots", "mat_budget",
                        f"{materials} material slots exceeds the {limit} slot budget "
                        f"(each slot is a draw call); merge or atlas")
 
     if degenerate:
         allowed = bool(getattr(budget, "allow_degenerate", False))
         if not allowed:
-            report.add("error", "degenerate",
+            report.judge(budget, "degenerate", "degenerate",
                        f"{degenerate} zero-area face(s): Nanite and ray tracing "
                        "compute garbage from these")
 
@@ -263,7 +271,7 @@ def assess(asset: str = "untitled", triangles: Optional[int] = None,
             else:
                 problem = ""
             if problem:
-                report.add("error", "mesh_name", problem)
+                report.judge(budget, "naming", "mesh_name", problem)
 
     if non_manifold:
         report.add("warning", "non_manifold",
@@ -271,7 +279,7 @@ def assess(asset: str = "untitled", triangles: Optional[int] = None,
                    "anything that gets simulated or lit with ambient occlusion")
 
     for reference in missing_references:
-        report.add("error", "missing_ref",
+        report.judge(budget, "references", "missing_ref",
                    f"missing reference '{reference}': the engine cannot load it")
 
     # -- [lod], [collision], [skeleton], [lightmap]: the gate's own rules --
@@ -289,11 +297,11 @@ def assess(asset: str = "untitled", triangles: Optional[int] = None,
                                getattr(budget, "power_of_two", False))) if budget else False
     for name, width, height in textures:
         if edge_limit and max(width, height) > edge_limit:
-            report.add("error", "tex_size",
+            report.judge(budget, "texture_size", "tex_size",
                        f"texture '{name}' is {width}x{height}, over the "
                        f"{edge_limit}px budget")
         if power_of_two and (width & (width - 1) or height & (height - 1)):
-            report.add("warning", "tex_pot",
+            report.judge(budget, "power_of_two", "tex_pot",
                        f"texture '{name}' is {width}x{height}, not a power of two")
 
     # -- fuzzy tag check --
@@ -479,7 +487,7 @@ def check_structure(report: PreflightReport, budget: Any, *,
             note(rule, why=f"{type(exc).__name__}: {exc}")
             return
         for message in problems:
-            report.add("error", rule, message)
+            report.judge(budget, rule, rule, message)
         for message in warnings:
             report.add("warning", rule, message)
 

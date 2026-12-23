@@ -399,20 +399,22 @@ function budgetDocument() {
       max_material_slots: Number($("slots").value || 1),
       max_uv_channels: Number($("uvs").value || 1),
       max_bone_influences: Number($("influences").value || 1),
-      check_references: $("refs").checked,
-      allow_degenerate: $("degenerate").checked,
+      // Off is said the older way too, so a gate without [severity] agrees.
+      check_references: ruleLevel("references") !== "off",
+      allow_degenerate: ruleLevel("degenerate") === "off",
     },
     texture: {
       max_edge: Number($("tex-edge").value || 1),
-      power_of_two: $("pot").checked,
-      pbr: $("pbr").checked,
-      naming: $("naming").checked,
+      power_of_two: ruleLevel("power_of_two") !== "off",
+      pbr: ruleLevel("base_colour") !== "off",
+      naming: ruleLevel("naming") !== "off",
       // "warn" and "from the naming preset" are the defaults: the server leaves
       // those keys out of the file, so it stays readable by older gates.
       normal_check: $("normal-check").value,
       mask_check: $("mask-check").value,
       normal_convention: $("normal-convention").value,
     },
+    severity: collectSeverity(),
     tagging: { mode: $("tag-mode").value },
     tags: collectTags(),
     // Only include: [filters] exclude and anything else there is kept as it is.
@@ -450,6 +452,83 @@ function describeConvention() {
         + "which it is (_nor_gl, _Normal_DX) is compared. Choose your engine here."
       : "No engine in [naming] preset, so only a map whose name says which it is "
         + "(_nor_gl, _Normal_DX) is compared. Choose your engine here to check every normal map.";
+}
+
+/* - what each rule does: [severity] */
+
+// Rules whose on/off switch is older than [severity] and lives in another table.
+const RULE_SWITCH = {
+  naming: ["texture", "naming"], power_of_two: ["texture", "power_of_two"],
+  base_colour: ["texture", "pbr"], references: ["mesh", "check_references"],
+};
+
+function ruleLevel(rule) {
+  const select = document.querySelector(`#severity-rows select[data-rule="${rule}"]`);
+  return select ? select.value : "fail";
+}
+
+function setRuleLevel(rule, level) {
+  const select = document.querySelector(`#severity-rows select[data-rule="${rule}"]`);
+  if (select) { select.value = level; shadeRule(select); }
+}
+
+function shadeRule(select) {
+  select.closest("label").dataset.level = select.value;
+}
+
+function collectSeverity() {
+  const levels = {};
+  // The server drops the ones that say what the gate does anyway.
+  for (const select of document.querySelectorAll("#severity-rows select")) {
+    levels[select.dataset.rule] = select.value;
+  }
+  return levels;
+}
+
+function renderSeverity(rows) {
+  const box = $("severity-rows");
+  box.innerHTML = "";
+  for (const group of [...new Set(rows.map((row) => row.group))]) {
+    const block = document.createElement("div");
+    block.className = "severity-group";
+    const title = document.createElement("h3");
+    title.textContent = group;
+    block.appendChild(title);
+    for (const row of rows.filter((entry) => entry.group === group)) {
+      const label = document.createElement("label");
+      const words = document.createElement("span");
+      words.textContent = row.label;
+      const select = document.createElement("select");
+      select.dataset.rule = row.rule;
+      for (const [value, text] of [["fail", "Fail"], ["warn", "Note"], ["off", "Off"]]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value === row.default ? `${text} (default)` : text;
+        select.appendChild(option);
+      }
+      select.addEventListener("change", () => { shadeRule(select); markDirty(); });
+      label.append(words, select);
+      block.appendChild(label);
+    }
+    box.appendChild(block);
+  }
+}
+
+function fillSeverity(rules) {
+  const levels = rules.severity || {};
+  for (const row of state.severity || []) {
+    let level = levels[row.rule];
+    if (level === true) level = "fail";
+    if (level === false) level = "off";
+    if (level === undefined && row.rule === "degenerate") {
+      const mesh = rules.mesh || {};
+      level = mesh.allow_degenerate ? "off"
+        : { block: "fail", warn: "warn", allow: "off" }[String(mesh.degenerate || "").toLowerCase()];
+    }
+    const home = RULE_SWITCH[row.rule];
+    if (home && (rules[home[0]] || {})[home[1]] === false) level = "off";
+    setRuleLevel(row.rule, String(level === undefined ? row.default : level).toLowerCase());
+  }
 }
 
 function scopePatterns() {
@@ -527,17 +606,14 @@ function fillForm(document) {
   $("uvs").value = mesh.max_uv_channels || 4;
   $("influences").value = mesh.max_bone_influences || 4;
   $("tex-edge").value = texture.max_edge || 2048;
-  $("pot").checked = texture.power_of_two !== false;
-  $("pbr").checked = texture.pbr !== false;
-  $("naming").checked = texture.naming !== false;
-  $("normal-check").value = severity(texture.normal_check);
-  $("mask-check").value = severity(texture.mask_check);
+  fillSeverity(document);
+  const levels = document.severity || {};
+  $("normal-check").value = severity(levels.normal_maps ?? texture.normal_check);
+  $("mask-check").value = severity(levels.packed_masks ?? texture.mask_check);
   $("normal-convention").value = ["opengl", "directx"].includes(
     String(texture.normal_convention || "").toLowerCase())
     ? String(texture.normal_convention).toLowerCase() : "";
   describeConvention();
-  $("refs").checked = mesh.check_references !== false;
-  $("degenerate").checked = !!mesh.allow_degenerate;
   $("scope-include").value = ((document.filters || {}).include || []).join("\n");
 
   // The two headline numbers are the character/prop categories; the base budget
@@ -579,8 +655,9 @@ function applyPreset(name) {
   $("prop-tris").value = preset.prop_triangles;
   $("tex-edge").value = preset.max_texture_edge;
   $("slots").value = preset.max_material_slots;
-  $("pot").checked = !!preset.power_of_two;
-  $("pbr").checked = !!preset.pbr;
+  setRuleLevel("power_of_two", !preset.power_of_two ? "off"
+    : (preset.severity || {}).power_of_two || "warn");
+  setRuleLevel("base_colour", preset.pbr ? "warn" : "off");
   state.presetName = preset.name;
   $("target").value = `${preset.label} (${preset.name})`;
   $("preset-notes").textContent =
@@ -608,7 +685,7 @@ async function saveWithRescan(rescan) {
       ? `Applied ${changed} change${changed === 1 ? "" : "s"} to ${result.path}.`
       : `No changes - ${result.path} already matches.`) + (notes ? ` ${notes}` : ""),
       notes ? "warn" : "ok");
-    await loadState(false);
+    await loadState(false, true);
     if (result.scan && result.scan.started) watchScan();
     else if (rescan && result.scan && result.scan.blocked) notice(result.scan.blocked, "warn");
     else if (rescan) notice("A scan was already running; it was left alone.", "warn");
@@ -696,7 +773,7 @@ function watchScan() {
 
 /* - boot */
 
-async function loadState(firstTime = true) {
+async function loadState(firstTime = true, keepEdits = false) {
   const data = await api("/admin/api/state");
   state.csrf = data.csrf;
   state.user = data.user;
@@ -715,6 +792,8 @@ async function loadState(firstTime = true) {
   renderRecent(data.recent_projects);
 
   if (firstTime) {
+    state.severity = data.severity || [];
+    renderSeverity(state.severity);
     const select = $("preset");
     for (const preset of state.presets) {
       const option = document.createElement("option");
@@ -767,14 +846,14 @@ async function loadState(firstTime = true) {
                       "influences", "tag-mode"]) {
       $(id).addEventListener("input", markDirty);
     }
-    for (const id of ["pot", "pbr", "naming", "refs", "degenerate",
-                      "normal-check", "mask-check", "normal-convention"]) {
+    for (const id of ["normal-check", "mask-check", "normal-convention"]) {
       $(id).addEventListener("change", markDirty);
     }
     $("normal-convention").addEventListener("change", describeConvention);
   }
 
-  fillForm(state.document);
+  // After a save, a change made while the page was reading back stays.
+  if (!keepEdits || $("dirty").textContent !== "unsaved changes") fillForm(state.document);
   loadFolders(state.folderPath || state.project);
   renderAudit(data.audit || []);
   if (data.scan) {

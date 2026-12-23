@@ -152,7 +152,7 @@ def main() -> int:
         from_pil = subprocess.run([python, "-c", (
             "from PIL import Image;import sys;p=sys.argv[1];"
             "Image.new('RGB',(512,512),(120,90,60)).save(p+'/T_Crate_BaseColor.png');"
-            "Image.new('RGB',(1000,1000),(120,90,60)).save(p+'/T_Bad_BaseColor.png')"),
+            "Image.new('RGB',(3000,3000),(120,90,60)).save(p+'/T_Bad_BaseColor.png')"),
             str(project)], capture_output=True, text=True)
         expect("test textures written", from_pil.returncode == 0, from_pil.stderr[-200:])
 
@@ -163,8 +163,9 @@ def main() -> int:
                f"exit {gate.returncode}")
         expect("the good texture passes", "T_Crate_BaseColor.png" in verdicts
                and "PASSED" in verdicts)
-        expect("the 1000x1000 texture fails for the right reason",
-               "1000x1000 is not a power of two" in verdicts)
+        expect("the 3000x3000 texture fails for the right reason",
+               "3000x3000 exceeds the 2048x2048" in verdicts)
+        expect("... and its odd size is a note", "3000x3000 is not a power of two" in verdicts)
 
         print("4. bake a Polypaint sculpt")
         sculpt = project / "SM_Ball_HP.obj"

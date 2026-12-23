@@ -25,7 +25,7 @@ Highest wins:
 3. platform profile          [platforms.<name>] selected by platform = "..." or --platform
 4. preset                    --preset ps2   (budget numbers only)
 5. rules.toml [mesh]/[texture]/[healer]
-6. built-in defaults         50,000 tris / 2,048 px / 3 slots / PBR off
+6. built-in defaults         50,000 tris / 2,048 px / 3 slots
 ```
 
 Two consequences worth knowing before you debug anything:
@@ -65,12 +65,12 @@ one asset and gets one budget. If you need per-object budgets, export per object
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `max_edge` | int | 2048 | longest edge in pixels |
-| `power_of_two` | bool | true | require POT sizes (mobile GPUs and old consoles want this) |
-| `naming` | bool | true | require one of `suffixes` |
+| `power_of_two` | bool | true | check for power-of-two sizes: some engines and older machines will not stream or mip others. A note by default (`[severity] power_of_two`) |
+| `naming` | bool | true | check for one of `suffixes`. A note by default (`[severity] naming`) |
 | `suffixes` | list | `["_Albedo","_Normal","_Roughness","_BaseColor","_ORM"]` | accepted texture suffixes |
-| `pbr` | bool | false | albedo must look like reflectance, not a painting |
-| `pbr_floor` | float | 0.02 | mean luminance below this is "black" |
-| `pbr_ceiling` | float | 0.94 | above this is "white" |
+| `pbr` | bool | true | base colour must be a brightness real surfaces have. A note by default (`[severity] base_colour`) |
+| `pbr_floor` | float | 0.02 | mean light reflected (linear) below this is darker than charcoal. sRGB 39 of 255 |
+| `pbr_ceiling` | float | 0.87 | above this is brighter than fresh snow. sRGB 240 of 255. Until 23 Dec 2026 both limits were read against the stored sRGB values, so a file with its own numbers should check them |
 | `pbr_suffixes` | list | `["_Albedo","_Diffuse","_BaseColor"]` | which suffixes are tested for PBR sanity |
 | `n64_tmem` | bool | false | each texture must fit the Nintendo 64's 4 KB texture memory in the format its colours allow: 16 colours or fewer load as CI4 (4,096 texels: 64x64, 128x32), 256 or fewer as CI8 (2,048: 64x32), more as RGBA16 (2,048). Textures packed in a `.glb` are held to 4,096 texels. On in the `n64` and `n64-pak` presets. The Expansion Pak adds RAM, not texture memory, so the limit is the same with it. `--preset n64-pak` is the budget for one character shown with little else on screen (a cutscene): 3,000 triangles, 4 materials (body, head, face, eyes), a 128 px edge so a 128x32 strip is allowed, the TMEM rule on |
 | `normal_check` | `"warn"`/`"fail"`/`"off"` | `"warn"` | what a normal map's pixels say (files named `_Normal`, `_N`, `_nrm`, `_nor_gl`, `_Normal_DX`...): vectors that are not unit length (saved through an sRGB/gamma conversion), pixels that point into the surface, and which way green points (below) |
@@ -92,6 +92,52 @@ whatever the settings: engines import its first frame only.
 The suffix list is a studio convention, not a universal truth. Change the list
 rather than switching `naming` off: a list documents the convention, a boolean
 just hides the check.
+
+## [severity]
+
+What each rule does when it finds something: `"fail"` stops the asset, `"warn"`
+lets it through with a note, `"off"` does not look (`true` and `false` read as
+fail and off). The Rules page shows the same list under **What each rule does**.
+
+```toml
+[severity]
+naming = "fail"          # a note until your team has agreed on names
+triangles = "warn"       # a budget you are still finding
+holes = "warn"           # off by default
+
+[tags.hero.severity]     # one category may be stricter or gentler, but not "off"
+flipped_faces = "fail"
+```
+
+| Rule | Default | What it finds |
+|---|---|---|
+| `triangles` `material_slots` `bone_influences` `uv_channels` `mesh_memory` | fail | a mesh over its budget |
+| `texture_size` `texture_memory` `texel_density` `n64_tmem` | fail | a texture over its budget, or outside the detail range |
+| `size` | fail | a model outside its real-world size range |
+| `naming` | **warn** | a name outside the convention |
+| `power_of_two` | **warn** | a texture size that is not a power of two. The presets for fixed-function machines (`n64` and its like) fail on it |
+| `base_colour` | **warn** | a base colour darker than charcoal or brighter than snow |
+| `references` `outside_references` | fail | a missing file; one outside the project |
+| `transforms` | fail | scale or rotation left on the object (when `audit_transforms` is on) |
+| `lod` `collision` `skeleton` `lightmap` | fail | the rules of those tables |
+| `degenerate` | fail | triangles with no area (`[mesh] degenerate` says the same) |
+| `normal_maps` `packed_masks` `animated_images` | warn | what a texture's pixels say (`normal_check` and `mask_check` say the same) |
+| `broken_vertices` | fail | a corner that is not a number (NaN or infinity) |
+| `unweighted` | fail | vertices of a skinned mesh that no bone moves: they stay behind |
+| `stray_vertices` | warn | a vertex very far from the rest: the bounds stretch out to it |
+| `skin_weights` | warn | glTF bone weights that do not add up to 1 |
+| `flipped_faces` | warn | neighbouring faces that point opposite ways, or a closed mesh inside out |
+| `normals` | warn | no normals, normals of length zero, or normals pointing into the surface |
+| `uvs` | warn | a textured mesh with no UVs, every UV on one point, or UVs more than 64 tiles out |
+| `duplicate_faces` | warn | the same face twice, facing the same way: it flickers |
+| `loose_vertices` | warn | vertices no face uses (over 1% of the mesh) |
+| `split_vertices` | warn | every edge split although nothing differs across it (over half the vertices repeat) |
+| `holes` | off | open edges, and edges shared by more than two faces |
+
+A file that cannot be read always fails, whatever the table says. The healer still
+fixes names and sizes where they are only notes, when healing is on. Mesh health is
+read from FBX, glTF, OBJ, USD and the other mesh formats; what a format cannot carry
+(an OBJ has no skin) is not judged. The in-app panels leave mesh health to the gate.
 
 ## [naming]
 

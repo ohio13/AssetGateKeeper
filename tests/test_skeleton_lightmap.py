@@ -212,6 +212,9 @@ def skinned_gltf(path, joints_parent, sections, weights_dtype=5126, skin_joints=
 
 
 def check(path, **fields):
+    # Two of the skinned fixtures have vertices with no weights, which the mesh
+    # health check fails (tests/test_mesh_health.py); here only the skeleton counts.
+    fields.setdefault("severity", (("unweighted", "warn"),))
     return agk.Gatekeeper(agk.Budget(**fields)).check(Path(path))
 
 
@@ -688,7 +691,8 @@ expect(f"the default budget never reads a skeleton or a lightmap ({len(assets)} 
 expect("... and every default verdict is free of skeleton and lightmap wording",
        not any("bone" in problem.lower() and "influence" not in problem.lower()
                or "lightmap" in problem.lower()
-               for verdict in after.values() for problem in verdict.problems),
+               for verdict in after.values() for problem in verdict.problems
+               if getattr(problem, "rule", "") not in agk.HEALTH_RULES),
        [verdict.problems for verdict in after.values()])
 expect("... with no new stats",
        not any(key in dict(verdict.stats) for verdict in after.values()

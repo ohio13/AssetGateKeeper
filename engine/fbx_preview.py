@@ -514,6 +514,9 @@ def _collect(path: Path) -> dict:
     skipped = {"collision": 0, "lower_lod": 0}
     meshes = 0
 
+    # One entry per model that draws a geometry: a mesh shared by three models
+    # (instances, linked copies) is on screen three times, as the gate counts it.
+    placements = []
     for geometry_id, geometry in geometries.items():
         owners = [p for p in parents.get(geometry_id, []) if p in models]
         if owners and all(o in collision for o in owners):
@@ -522,6 +525,10 @@ def _collect(path: Path) -> dict:
         if owners and all(o in lower_lod for o in owners):
             skipped["lower_lod"] += 1
             continue
+        drawn = [o for o in dict.fromkeys(owners) if o not in collision and o not in lower_lod]
+        placements.extend((geometry, owner) for owner in (drawn or owners[:1] or [None]))
+
+    for geometry, model in placements:
         index_node, vertex_node = geometry.child("PolygonVertexIndex"), geometry.child("Vertices")
         if index_node is None or vertex_node is None or not index_node.props or not vertex_node.props:
             continue
@@ -536,7 +543,6 @@ def _collect(path: Path) -> dict:
             raise FbxPreviewError("the FBX has non-finite vertex positions")
 
         # Per-polygon material index -> this model's material slot names.
-        model = owners[0] if owners else None
         slot_ids = [c for c in children.get(model, []) if c in materials] if model else []
         slot_names = [agk._fbx_object_name(materials[m]) or f"material {i}"
                       for i, m in enumerate(slot_ids)] or ["default"]

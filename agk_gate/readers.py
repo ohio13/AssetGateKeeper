@@ -560,6 +560,8 @@ class FbxSummary:
     collision_shapes: tuple = ()
     #: a rendered mesh is skinned (it uses a physics asset, not UCX_ collision)
     skinned: bool = False
+    #: triangles counting each mesh once, however many times it is placed
+    unique_triangles: int = 0
 
 
 def _fbx_id(node: _FbxNode) -> Optional[int]:
@@ -699,9 +701,14 @@ def _read_fbx_cached(path_string: str, modified_ns: int, epsilon: float,
         else:
             rendered[geometry_id] = geometry
 
-    triangles = degenerate = uv_channels = max_influences = 0
+    triangles = unique_triangles = degenerate = uv_channels = max_influences = 0
     triangles_of: dict = {}
     for geometry_id, geometry in rendered.items():
+        # A mesh several models share (Maya instances, Blender linked copies) is
+        # drawn once per model, and an engine that combines the file bakes in
+        # every copy - the glTF count's rule. It used to count once here, so one
+        # scene was 320 triangles as FBX and 960 as glTF (23 Dec 2026).
+        placed = max(1, len((parents.get(geometry_id, set()) & models) - collision_models - lower_lod))
         index_node = geometry.child("PolygonVertexIndex")
         vertex_node = geometry.child("Vertices")
         if index_node is None or not index_node.props:
@@ -710,7 +717,8 @@ def _read_fbx_cached(path_string: str, modified_ns: int, epsilon: float,
         fan = np.clip(sizes - 2, 0, None)
         count = int(fan.sum())
         triangles_of[geometry_id] = count
-        triangles += count
+        unique_triangles += count
+        triangles += count * placed
         uv_channels = max(uv_channels, len(geometry.all("LayerElementUV")))
         if count and vertex_node is not None and vertex_node.props:
             positions = np.asarray(vertex_node.props[0], dtype=np.float64)
@@ -726,7 +734,7 @@ def _read_fbx_cached(path_string: str, modified_ns: int, epsilon: float,
             a = corners[starts[owner]]
             b = corners[starts[owner] + step]
             c = corners[starts[owner] + step + 1]
-            degenerate += int(np.count_nonzero(degenerate_mask(
+            degenerate += placed * int(np.count_nonzero(degenerate_mask(
                 positions[a], positions[b], positions[c], ratio, epsilon)))
         # Skin: Skin deformer -> this geometry; clusters -> that skin.
         for skin_id in children_of.get(geometry_id, ()):
@@ -787,7 +795,8 @@ def _read_fbx_cached(path_string: str, modified_ns: int, epsilon: float,
     references = [item for item in references if item[0].replace("\\", "/") not in carried]
     return FbxSummary(triangles, slots, uv_channels, max_influences, degenerate,
                       tuple(references), collision_meshes, lower_lod_meshes,
-                      tuple(packed.values()), lods, render_names, shapes, skinned)
+                      tuple(packed.values()), lods, render_names, shapes, skinned,
+                      unique_triangles)
 
 
 def _fbx_structure(geometries, models, model_names, parents, children_of, descendants,
@@ -1135,7 +1144,7 @@ _COMPONENT_TYPES = {
     5125: ("I", 4),   # unsigned int
     5126: ("f", 4),   # float
 }
-_TYPE_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+_TYPE_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
 def _glb_binary_chunk(path: Path) -> bytes:
@@ -1292,11 +1301,14 @@ def mesh_size(path: Path, unitless: str = "m") -> tuple:
         info = engine_module("fbx_preview")._collect(path)["info"]
         low, high = (np.asarray(corner, np.float64) for corner in info["bounds"])
         return tuple(float(v) for v in high - low), "the FBX's own unit"
-    scene = render_scene(path, load_scene(path))
-    bounds = getattr(scene, "bounds", None)
-    if bounds is None:
-        raise AssetError("no geometry to measure")
-    extent = np.asarray(bounds[1], np.float64) - np.asarray(bounds[0], np.float64)
+    extent = _gltf_posed_extent(path) if suffix in GLTF_SUFFIXES else None
+    scene = None
+    if extent is None:
+        scene = render_scene(path, load_scene(path))
+        bounds = getattr(scene, "bounds", None)
+        if bounds is None:
+            raise AssetError("no geometry to measure")
+        extent = np.asarray(bounds[1], np.float64) - np.asarray(bounds[0], np.float64)
     if suffix in USD_SUFFIXES:
         scale, said = usd_summary(path).meters_per_unit, "the stage's metersPerUnit"
     elif suffix in GLTF_SUFFIXES:
@@ -1307,6 +1319,93 @@ def mesh_size(path: Path, unitless: str = "m") -> tuple:
         scale = UNIT_METRES.get(str(unitless).lower(), 1.0)
         said = f"[mesh] units = \"{unitless}\" ({suffix} files carry no unit)"
     return tuple(float(v) * scale for v in extent), said
+
+
+def _gltf_local_matrix(node: dict):
+    """A glTF node's own transform, column vectors (4, 4)."""
+    matrix = node.get("matrix")
+    if isinstance(matrix, list) and len(matrix) == 16:
+        return np.asarray(matrix, np.float64).reshape(4, 4).T
+    x, y, z, w = np.asarray(node.get("rotation") or (0, 0, 0, 1), np.float64)
+    result = np.eye(4)
+    result[:3, :3] = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ]) * np.asarray(node.get("scale") or (1, 1, 1), np.float64)
+    result[:3, 3] = node.get("translation") or (0, 0, 0)
+    return result
+
+
+def _gltf_posed_extent(path: Path):
+    """Size (x, y, z) of a glTF that is skinned, as its bones pose it (or has
+    sparse positions), or None when it is neither or cannot be read this way.
+
+    glTF ignores a skinned mesh's own node: its joints place every vertex. The
+    scene loader does not apply them, so two of eight Khronos sample characters
+    were measured in a pose nobody sees (23 Dec 2026)."""
+    document = read_gltf_document(path)
+    nodes, skins = document.get("nodes") or [], document.get("skins") or []
+    roots = _gltf_scene_roots(document)
+    # trimesh leaves a sparse accessor's replacements out, so those are read here too.
+    accessors = document.get("accessors") or []
+    sparse = any(isinstance((primitive.get("attributes") or {}).get("POSITION"), int)
+                 and accessors[primitive["attributes"]["POSITION"]].get("sparse")
+                 for mesh in document.get("meshes") or [] for primitive in mesh.get("primitives") or []
+                 if (primitive.get("attributes") or {}).get("POSITION", -1) < len(accessors))
+    if not (skins or sparse) or roots is None or gltf_undecodable_compression(path):
+        return None
+    try:
+        world: dict = {}
+        stack = [(root, np.eye(4)) for root in roots]
+        while stack:
+            index, parent = stack.pop()
+            if index in world or not isinstance(index, int) or not 0 <= index < len(nodes):
+                continue
+            world[index] = parent @ _gltf_local_matrix(nodes[index])
+            stack.extend((child, world[index]) for child in nodes[index].get("children") or [])
+        buffers: dict = {}
+        low, high = np.full(3, np.inf), np.full(3, -np.inf)
+        posed = sparse
+        for index, matrix in world.items():
+            node = nodes[index]
+            if not isinstance(node.get("mesh"), int) or _gltf_is_collision_node(document, node):
+                continue
+            skin = skins[node["skin"]] if isinstance(node.get("skin"), int) else None
+            for primitive in document["meshes"][node["mesh"]].get("primitives") or []:
+                attributes = primitive.get("attributes") or {}
+                if _gltf_draco(primitive):
+                    return None
+                if primitive.get("mode", 4) not in _GLTF_TRIANGLE_MODES or "POSITION" not in attributes:
+                    continue
+                points = _accessor_numpy(path, document, attributes["POSITION"], buffers)[:, :3]
+                points = np.c_[points, np.ones(len(points))]
+                if skin is None or "JOINTS_0" not in attributes or "WEIGHTS_0" not in attributes:
+                    placed = (points @ matrix.T)[:, :3]
+                else:
+                    posed = True
+                    joints = np.stack([world.get(joint, np.eye(4)) for joint in skin["joints"]])
+                    if isinstance(skin.get("inverseBindMatrices"), int):
+                        inverse = _accessor_numpy(path, document, skin["inverseBindMatrices"], buffers)
+                        joints = joints @ inverse[:len(joints)].reshape(-1, 4, 4).transpose(0, 2, 1)
+                    placed, total = np.zeros((len(points), 3)), np.zeros(len(points))
+                    for name in attributes:
+                        if not (name.startswith("JOINTS_") and "WEIGHTS_" + name[7:] in attributes):
+                            continue
+                        which = _accessor_numpy(path, document, attributes[name], buffers).astype(np.int64)
+                        weight = _accessor_numpy(path, document, attributes["WEIGHTS_" + name[7:]], buffers)
+                        for slot in range(which.shape[1]):
+                            moved = np.einsum("vij,vj->vi", joints[which[:, slot]][:, :3, :], points)
+                            placed += moved * weight[:, slot, None]
+                            total += weight[:, slot]
+                    placed = placed[total > 1e-4] / total[total > 1e-4, None]
+                placed = placed[np.isfinite(placed).all(axis=1)]
+                if len(placed):
+                    low, high = np.minimum(low, placed.min(axis=0)), np.maximum(high, placed.max(axis=0))
+    except (AssetError, IndexError, KeyError, TypeError, ValueError) as exc:
+        LOG.debug("%s: posed size not read (%s)", path.name, exc)
+        return None
+    return high - low if posed and np.isfinite(low).all() else None
 
 
 #: Unit mix-ups: (factor, smaller unit, larger unit). Numbers written in the
@@ -1684,24 +1783,40 @@ def _accessor_numpy(path: Path, document: dict, index, buffers: dict):
     if dtype is None or width is None:
         raise AssetError(f"unsupported glTF accessor {index} ({component}, {accessor.get('type')})")
     count = int(accessor.get("count", 0) or 0)
-    view_index = accessor.get("bufferView")
-    if view_index is None or count == 0:
-        return np.zeros((count, width))
     views = document.get("bufferViews", [])
-    if not isinstance(view_index, int) or not 0 <= view_index < len(views):
-        raise AssetError(f"glTF references missing bufferView {view_index}")
-    view = views[view_index]
-    buffer_index = int(view.get("buffer", 0))
-    if buffer_index not in buffers:
-        buffers[buffer_index] = buffer_bytes(path, document, buffer_index)
-    raw = buffers[buffer_index]
-    item = np.dtype(dtype).itemsize
-    start = int(view.get("byteOffset", 0)) + int(accessor.get("byteOffset", 0))
-    stride = int(view.get("byteStride") or 0) or item * width
-    if start < 0 or start + stride * (count - 1) + item * width > len(raw):
-        raise AssetError("glTF accessor runs past the end of its buffer")
-    values = np.ndarray((count, width), dtype=dtype, buffer=raw, offset=start,
-                        strides=(stride, item)).astype(np.float64)
+
+    def read(view_index, byte_offset: int, rows: int, columns: int, kind: str):
+        if not isinstance(view_index, int) or not 0 <= view_index < len(views):
+            raise AssetError(f"glTF references missing bufferView {view_index}")
+        view = views[view_index]
+        buffer_index = int(view.get("buffer", 0))
+        if buffer_index not in buffers:
+            buffers[buffer_index] = buffer_bytes(path, document, buffer_index)
+        raw = buffers[buffer_index]
+        item = np.dtype(kind).itemsize
+        start = int(view.get("byteOffset", 0)) + byte_offset
+        stride = int(view.get("byteStride") or 0) or item * columns
+        if start < 0 or start + stride * (rows - 1) + item * columns > len(raw):
+            raise AssetError("glTF accessor runs past the end of its buffer")
+        return np.ndarray((rows, columns), dtype=kind, buffer=raw, offset=start,
+                          strides=(stride, item)).astype(np.float64)
+
+    if accessor.get("bufferView") is None or count == 0:
+        values = np.zeros((count, width))
+    else:
+        values = read(accessor["bufferView"], int(accessor.get("byteOffset", 0)), count, width, dtype)
+    # Sparse storage: a base (or zeros) with some rows replaced.
+    sparse = accessor.get("sparse")
+    changed = int(sparse.get("count", 0) or 0) if isinstance(sparse, dict) else 0
+    if changed and count:
+        at, new = sparse.get("indices") or {}, sparse.get("values") or {}
+        kind = _NUMPY_COMPONENTS.get(at.get("componentType"))
+        if kind is None:
+            raise AssetError(f"unsupported glTF sparse accessor {index}")
+        rows = read(at.get("bufferView"), int(at.get("byteOffset", 0)), changed, 1, kind)[:, 0].astype(np.int64)
+        if int(rows.max()) >= count:
+            raise AssetError("glTF sparse accessor points past its own end")
+        values[rows] = read(new.get("bufferView"), int(new.get("byteOffset", 0)), changed, width, dtype)
     if accessor.get("normalized") and component in _NORMALISED_SCALE:
         values = np.maximum(values / _NORMALISED_SCALE[component], -1.0)
     return values
@@ -1726,7 +1841,10 @@ def _gltf_triangles(path: Path, document: dict, primitive: dict, buffers: dict):
     if len(indices) < 3:
         return np.zeros((0, 3), dtype=np.int64)
     first = indices[:-2] if mode == 5 else np.full(len(indices) - 2, indices[0])
-    return np.stack([first, indices[1:-1], indices[2:]], axis=1)
+    triangles = np.stack([first, indices[1:-1], indices[2:]], axis=1)
+    if mode == 5:                  # a strip turns every other triangle round
+        triangles[1::2] = triangles[1::2][:, [0, 2, 1]]
+    return triangles
 
 
 def _gltf_draco(primitive: dict) -> bool:

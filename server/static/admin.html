@@ -168,13 +168,18 @@
       <label>UV channels <input id="uvs" type="number" min="1" step="1"></label>
       <label>Bone influences <input id="influences" type="number" min="1" step="1"></label>
     </div>
-    <div class="checks">
-      <label><input type="checkbox" id="pot"> Require power-of-two textures</label>
-      <label><input type="checkbox" id="pbr"> PBR albedo range check</label>
-      <label><input type="checkbox" id="naming"> Require texture name suffixes</label>
-      <label><input type="checkbox" id="refs"> Fail broken references</label>
-      <label><input type="checkbox" id="degenerate"> Allow degenerate triangles</label>
-    </div>
+  </section>
+
+  <section class="panel" id="severity-panel">
+    <h2>What each rule does <span class="help">([severity])</span></h2>
+    <p class="help">
+      <strong>Fail</strong> stops the asset. <strong>Note</strong> lets it through and
+      says what was found, on the dashboard and in the art tool. <strong>Off</strong>
+      does not look. Names, power-of-two sizes and base colour start as notes: turn
+      them to Fail once your team has agreed on them. A file that cannot be read
+      always fails.
+    </p>
+    <div id="severity-rows"></div>
   </section>
 
   <section class="panel" id="texture-checks">

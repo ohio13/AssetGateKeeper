@@ -164,6 +164,8 @@ def green_convention(normals) -> tuple[str, float, int]:
 
     ``normals``: an (h, w, 3) array of vectors in -1..1.
     """
+    if min(normals.shape[:2]) < 16:
+        return "", 0.0, 0                # a flat 1 x 1 placeholder: no slope to read
     nx, ny, nz = normals[..., 0], normals[..., 1], normals[..., 2]
     usable = nz > 0.3
     if not usable.any():
