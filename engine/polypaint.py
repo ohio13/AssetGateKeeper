@@ -282,7 +282,7 @@ def _obj_textures(path: Path):
         return f"{path.name} has no UVs (vt lines), so a texture cannot be placed on it", [], []
     found, missing = [], []
     for library in libraries:
-        mtl = path.parent / library
+        mtl = agk.beside(path, library)
         if not mtl.is_file():
             return (f"{path.name} names {library}, which is not beside it: put the .mtl "
                     "and the textures it names next to the .obj"), [], []
@@ -290,7 +290,7 @@ def _obj_textures(path: Path):
             parts = line.strip().split()
             if parts and parts[0].lower() == "map_kd":
                 name = _map_name(line)
-                image = path.parent / name
+                image = agk.beside(path, name)
                 (found if name and image.is_file() else missing).append(name or "(no name)")
     if found:
         return "", sorted(set(found)), sorted(set(missing))
@@ -354,7 +354,7 @@ def bake_materials(path: Path) -> list:
                     elif line.startswith(("v ", "vt ", "f ")) and libraries:
                         break
             for library in libraries:
-                mtl = path.parent / library
+                mtl = agk.beside(path, library)
                 if not mtl.is_file():
                     continue
                 for line in mtl.read_text(encoding="utf-8", errors="replace").splitlines():

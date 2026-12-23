@@ -40,8 +40,8 @@ Workstation data from alpha 1 are kept and upgraded on the first start.
 
 ## New in the gate
 
-* **Two to three times faster** on big folders, which now use several processors, and a
-  long run ends with what it found most.
+* **Big folders use several processors.** With two, 1,960 files take 46 seconds with every
+  new check on; alpha 1 took 52. A long run ends with what it found most.
 * **Mesh health:** corrupt positions and vertices no bone moves fail; flipped or doubled
   faces, inside-out meshes, bad normals, missing UVs and stray vertices get a note.
 * **Fail, note or off for every rule**, for the project or one folder: `[severity]`.
@@ -99,11 +99,12 @@ The full development notes for each change, with what was measured, are in
 # v0.1.0-alpha.2 in detail (development notes, newest first)
 
 * **What checking 2,000 real files with default settings found (23 Dec).**
-  * *Two to three times faster.* Each image is decoded once and its answer kept for the
+  * *Faster.* Each image is decoded once and its answer kept for the
     models that use it; a glTF is read by the gate's own reader instead of loading its
     whole scene; a folder of 60 files or more uses up to 8 processors, as many as fit in
-    free memory (`--jobs 1` for one at a time). 1,960 files: 128 s, now 46 s on two
-    processors, with the same verdicts. A run that is killed no longer leaves workers.
+    free memory (`--jobs 1` for one at a time). 1,960 files: 128 s with this morning's
+    new checks, now 89 s one at a time and 46 s on two processors, with the same verdicts
+    (alpha 1, which had far fewer checks: 52 s). A run that is killed no longer leaves workers.
   * *A long run ends with what it found most,* in words: which kinds of failure, which
     kinds of note, and how many assets each. `--json` names the rule behind every problem
     and warning (`problem_rules`, `warning_rules`) and counts them in its summary.

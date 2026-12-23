@@ -171,11 +171,25 @@ try:
             asked.append(str(path))
         return real_open(path, *args, **kwargs)
 
+    sys.path.insert(0, str(ROOT / "server"))
+    import art_workstation_server as server
     with patch("os.stat", watch), patch("builtins.open", watch_open):
         gate = agk.Gatekeeper(agk.Budget(), root=folder)
         verdicts = {name: gate.check(folder / name) for name in ("SM_Net.obj", "SM_NetG.gltf")}
         cli.dependency_paths(folder / "SM_Net.obj")
         agk.download_bytes(folder / "SM_NetG.gltf")
+        # The previews, the bake and the Workstation follow a model's files too.
+        preview, bake = common.engine_module("fbx_preview"), common.engine_module("polypaint")
+        preview._loose_image(folder, remote.replace("\\", "/"))
+        preview._texture_edge(folder / "SM_A.fbx", remote.replace("\\", "/"))
+        bake.bake_problem(folder / "SM_Net.obj")
+        (folder / "SM_Lib.obj").write_text(f"mtllib {remote[:-4]}.mtl\n" + OBJ, encoding="utf-8")
+        bake.bake_problem(folder / "SM_Lib.obj")
+        bake.bake_materials(folder / "SM_Lib.obj")
+        gate.check(folder / "SM_Lib.obj")
+        cli.dependency_paths(folder / "SM_Lib.obj")
+        server.missing_references(folder / "SM_NetG.gltf")
+        server.analyse_asset(folder / "SM_NetG.gltf")
     expect("no check asks for the file", asked == [], asked)
     for name, verdict in verdicts.items():
         expect(f"{name} fails and says why", any("another computer (files.example)" in p for p in verdict.problems),

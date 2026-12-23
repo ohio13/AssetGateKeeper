@@ -47,6 +47,8 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 from urllib.parse import quote, unquote
 
+from agk_gate.common import beside
+
 try:
     from PIL import Image
 except ImportError:  # pragma: no cover - environment dependent
@@ -576,7 +578,7 @@ class Healer:
             return staged
         for match in re.finditer(r"^\s*mtllib\s+(.+?)\s*$", body, re.MULTILINE):
             name = match.group(1).strip().strip('"')
-            mtl = source.parent / name
+            mtl = beside(source, name)
             if not mtl.is_file():
                 continue
             target = staging_root / mtl.name

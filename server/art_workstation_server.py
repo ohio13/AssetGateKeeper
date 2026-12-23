@@ -634,7 +634,7 @@ def analyse_asset(path: Path, preview_dir: Path | None = None) -> dict:
             document = agk.read_gltf_document(path)
             absent = [uri for uri in (buffer.get("uri") for buffer in document.get("buffers") or [])
                       if isinstance(uri, str) and uri and not uri.startswith("data:")
-                      and not (path.parent / urllib.parse.unquote(uri)).is_file()]
+                      and not agk.beside(path, urllib.parse.unquote(uri)).is_file()]
         except Exception:
             absent = []
         if absent:
