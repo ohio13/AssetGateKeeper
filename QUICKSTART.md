@@ -70,18 +70,18 @@ Python and tick the PATH box — nothing else in this manual can work without it
 3. Optional, if you want the `asset-gatekeeper` command on your PATH:
 
    ```bat
-   .venv\Scripts\python.exe -m pip install dist\asset_gatekeeper-1.0.0-py3-none-any.whl
+   .venv\Scripts\python.exe -m pip install "asset-gatekeeper[full]"
    ```
 
 That is the whole install. There is no service to register, no installer, no
 registry key.
 
-### B. From the wheel only (CI, servers, or a developer)
+### B. With pip only (CI, servers, or a developer)
 
 ```bat
 py -3 -m venv .venv
 .venv\Scripts\activate
-pip install asset_gatekeeper-1.0.0-py3-none-any.whl
+pip install "asset-gatekeeper[full]"
 ```
 
 Gives you five console scripts and both web UIs:

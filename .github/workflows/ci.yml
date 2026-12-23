@@ -225,6 +225,19 @@ jobs:
           if ls "$site"/*.db "$site"/.agk 2>/dev/null; then echo "data written into site-packages"; exit 1; fi
           test -f /tmp/home/.local/share/asset-gatekeeper/asset_health.db
 
+  # Someone who already uses it: the newest release on PyPI, used, then this
+  # checkout installed over it. Their dashboard, reviews and rules must survive.
+  upgrade:
+    name: upgrade · from the last release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the last release, use it, upgrade, carry on
+        run: python tests/upgrade.py
+
   # A first-time user: GitHub's "Download ZIP" (git archive), unzipped into an
   # empty folder, on a Python with nothing installed, through the same files the
   # README names - Install_Extras.bat, Start AssetGatekeeper.bat, a scan, a Polypaint bake,

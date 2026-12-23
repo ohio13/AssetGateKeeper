@@ -1,4 +1,92 @@
-# Unreleased (on `main`)
+# v0.1.0-alpha.2 (23 Dec 2026)
+
+The second alpha. The gate now looks inside the mesh, the materials, the rig and the
+clips; it checks one asset against several platforms at once; and it says what changed
+between two versions. Still an alpha: try it on a copy, or on a project in version control.
+
+`pip install --upgrade "asset-gatekeeper[full]"`, or unzip the new download over the
+old folder. Stop the web pages first (`Stop.bat`, or `agk-serve down`). Dashboard and
+Workstation data from alpha 1 are kept and upgraded on the first start.
+
+## Upgrading: what gives a different answer
+
+* **Names, power-of-two sizes and base colour are notes, no longer failures.** If your
+  build relied on them to block, add this to `rules.toml` (or set them to Fail on the
+  Rules page):
+
+  ```toml
+  [severity]
+  naming = "fail"
+  power_of_two = "fail"
+  base_colour = "fail"
+  ```
+
+* **An FBX that places one mesh several times counts every copy**, as a glTF always did.
+  Triangle counts of such files go up.
+* **`pbr_floor` and `pbr_ceiling` are linear light** (0.013 and 0.87, which is sRGB 30 to
+  240). Values you wrote yourself for alpha 1 were sRGB: convert them, or remove them.
+* **Subfolders are checked by default.** `--no-recursive` checks only the folder's own files.
+* **A file with animation clips and no mesh passes** as "animation only"; it failed as empty.
+* **A glTF's `UCX_` / `UBX_` collision meshes** no longer count as part of the model.
+* **Copying the gate by hand** now means `asset_gatekeeper.py` *and* the `agk_gate/` folder.
+
+## New in the gate
+
+* **Mesh health:** corrupt positions and vertices no bone moves fail; flipped or doubled
+  faces, inside-out meshes, bad normals, missing UVs and stray vertices get a note.
+* **Fail, note or off for every rule**, for the project or one folder: `[severity]`.
+* **Textures judged by the material that uses them**, packed ones included: which way a
+  normal map's green points, packed masks, base colour, a texture in the wrong slot,
+  blending that is not needed.
+* **Today's platforms, several in one run:** PS5 / Xbox Series, Switch 2, Steam Deck,
+  Quest 2 and 3, three phone tiers, web and web banner. `--targets ps5,switch2,quest3`.
+  Console makers publish no limits per asset: these numbers are starting points.
+* **What the engine will do with a file:** Unity `.meta` and Godot `.import` settings that
+  spoil a good texture, a Nanite budget, and Khronos' own glTF validator.
+* **Animation and rigs:** clips where nothing moves, empty takes, loops that do not close,
+  limits on length and keys, bone budgets, and the bones a rig must have (`ue5`, `ue4`,
+  `mixamo` or your own list).
+* **LODs, Unreal collision and lightmap UVs**, off until you add their tables.
+* **Real-world size** in metres, with the unit mix-up that explains a wrong one.
+* **`--compare-to`** an older file or a Git revision: what changed, in words and numbers.
+* **More formats:** PLY, STL, OFF, 3MF, Collada, OpenUSD, BMP, GIF, PSD, KTX, HDR.
+* **`--wizard`** asks about your engines, tools and platforms and writes one `rules.toml`.
+* **`--audit`** finds duplicate textures and knows a texture library from a pile of orphans.
+* **`.agkignore`** and `[filters] include` choose which folders are checked.
+
+## New in the web pages
+
+* **What changed since the last version,** in the Art Workstation: shape, UVs, materials,
+  textures before and after, bones, clips, and which findings are fixed or new.
+* **A texture previewer:** tiled, channels apart, and on a lit sphere.
+* **Notes as tickets:** open, fixed by the artist, accepted by the reviewer.
+* **An asset page** on the dashboard: numbers, history, notes, textures and sign-offs.
+* **Passed with notes** has its own panel, and textures are listed apart from models.
+* **A new version keeps the textures it still needs** when only the model was sent.
+* **The Rules page** has the new checks, platforms, severities, Browse… and folders.
+
+## New in the plug-ins
+
+* **Unity and Godot plug-ins** (early): check models and textures as they are imported.
+* **The Maya, 3ds Max, Blender and Houdini panels** check LODs, collision, skeletons and
+  lightmap UVs, and follow `[severity]`.
+* **The Unreal plug-in** checks texture compression, sRGB and the mesh's Nanite switch.
+* **The Git hook and Perforce trigger** check a whole commit in one run, and no longer let
+  `.tif`, `.webp`, `.dds`, `.exr` and `.ktx2` through unchecked.
+
+Not yet tried inside the real programs: the Unity package, the new Unreal checks and the
+new DCC panel checks are tested against stand-ins for each program's own interface.
+
+## Making a game model from a sculpt
+
+* **`--bake`** takes textured models as well as Polypaint, bakes every material into one or
+  two textures, and has styles for the N64 and its Expansion Pak. The result is a starting
+  point for an artist, and the tool says so before every bake.
+
+The full development notes for each change, with what was measured, are in
+[RELEASE_NOTES.md](https://github.com/ohio13/AssetGateKeeper/blob/main/RELEASE_NOTES.md).
+
+# v0.1.0-alpha.2 in detail (development notes, newest first)
 
 * **What changed since the last version (23 Dec).** Open a new version in the Art
   Workstation and it says what the artist did: which part changed shape, by how much

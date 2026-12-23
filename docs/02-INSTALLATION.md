@@ -195,7 +195,7 @@ Restore by copying them back.
 
 ```
 agk-serve down                     # stop the servers: they hold code in memory
-pip install --force-reinstall asset_gatekeeper-<version>-py3-none-any.whl
+pip install --upgrade "asset-gatekeeper[full]"   # or the new wheel
 agk-serve up
 ```
 

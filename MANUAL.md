@@ -151,12 +151,12 @@ To let the project picker reach folders outside this repo, set once:
 setx AGK_PROJECT_ROOTS "D:\Projects;C:\Work\MyGame"
 ```
 
-### B. From a wheel (for one machine, with a terminal)
+### B. With pip (for one machine, with a terminal)
 
 ```bat
 python -m venv .venv
 .venv\Scripts\activate
-pip install asset_gatekeeper-1.0.0-py3-none-any.whl
+pip install "asset-gatekeeper[full]"
 asset-gatekeeper --version
 ```
 

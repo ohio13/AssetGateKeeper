@@ -30,4 +30,4 @@ Standard library only here: setuptools reads the version from this file.
 
 # Single source of truth for the version: pyproject.toml reads it from here
 # (setuptools parses this literal statically), so it cannot drift.
-__version__ = "0.1.0a1"   # shown as 0.1.0-alpha.1; internal 1.0-1.1.1 builds preceded it
+__version__ = "0.1.0a2"   # shown as 0.1.0-alpha.2; internal 1.0-1.1.1 builds preceded it

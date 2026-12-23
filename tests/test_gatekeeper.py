@@ -3935,6 +3935,22 @@ expect("a release whose notes still say 'unreleased' is refused",
        any("unreleased" in p for p in _build.check_tag("v0.2.0", "0.2.0", _notes_text)))
 expect("... and a dated one with a matching tag goes ahead",
        _build.check_tag("v0.1.0-alpha.1", "0.1.0a1", _notes_text) == [])
+# The version is written in six places; a release that missed one shipped plug-ins
+# that call themselves the alpha before.
+for _place, _pattern in (
+        ("enterprise/__init__.py", r'__version__ = "([^"]+)"'),
+        ("plugins/unity/package.json", r'"version": "([^"]+)"'),
+        ("plugins/godot/addons/asset_gatekeeper/plugin.cfg", r'(?m)^version="([^"]+)"'),
+        ("README.md", r"early alpha \(([^)]+)\)"),
+        ("docs/09-DCC-PLUGINS.md", r"asset-gatekeeper (\d+\.\d+\.\d+[a-z0-9]*)`")):
+    _file = ROOT_MODULE_DIR / _place
+    if _file.exists():              # the drop-in ZIP leaves some of them out
+        _found = re.search(_pattern, _file.read_text(encoding="utf-8"))
+        expect(f"{_place} names this version",
+               bool(_found) and _build.normalise_version(_found.group(1)) == agk.__version__,
+               _found and _found.group(1))
+expect("this version's release notes are its summary, not the development notes under it",
+       "in detail" not in _build.release_notes(agk.__version__)[0])
 _wf = (ROOT_MODULE_DIR / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 expect("the release workflow checks the tag before it builds",
        _wf.index("--check-tag") < _wf.index("python tools/build_release.py\n"))
