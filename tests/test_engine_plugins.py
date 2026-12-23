@@ -304,7 +304,8 @@ if wanted("unity"):
         write_png(project / "Assets" / "My Textures" / "héros_odd.png", 100, 60)
         (project / "Assets" / "readme.txt").write_text("not an asset\n", encoding="utf-8")
         # The project's rules.toml sits beside Assets/, where Unity does not import it.
-        (project / "rules.toml").write_text("[mesh]\nmax_material_slots = 4\n", encoding="utf-8")
+        (project / "rules.toml").write_text('[mesh]\nmax_material_slots = 4\n[severity]\nnaming = "fail"\n'
+                                            'power_of_two = "fail"\n', encoding="utf-8")
         # A second rules.toml, nearer the textures: they are checked in a run of their own.
         (project / "Assets" / "My Textures" / "rules.toml").write_text('[texture]\nmax_edge = 2048\n[severity]\nnaming = "fail"\npower_of_two = "fail"\n',
                                                                      encoding="utf-8")
