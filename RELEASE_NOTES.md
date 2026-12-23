@@ -1,5 +1,15 @@
 # Unreleased (on `main`)
 
+* **Textures are judged by the material that uses them (23 Dec).** The checks on
+  normal maps, packed masks and base colour used to go by a file's name, and saw
+  nothing of a texture packed in the model. The gate now reads the materials of
+  glTF, GLB, FBX and OBJ files and judges each image by its slot. A glTF's
+  normal maps are held to the format's own green (OpenGL), and to the mesh's
+  tangents where it has them. New notes: a texture in the wrong slot by its own
+  name, and a glTF material that blends though nothing in it is see-through. A
+  metallic channel is called out when it is a copy of another channel; worn metal
+  with in-between values no longer is.
+
 * **Choose what each rule does (23 Dec).** A new `[severity]` table, and a panel on
   the Rules page, set every rule to fail, note or off, for the project or one
   category. **Changed:** names, power-of-two sizes and base colour are now notes by
@@ -20,7 +30,8 @@
   stats keep the shared mesh's own count). A skinned glTF is measured where its
   bones put it, and sparse accessors are read. Base colour is judged in linear
   light against Epic's measured materials, without see-through pixels
-  (**changed**: `pbr_floor` and `pbr_ceiling` are linear values, 0.02 and 0.87).
+  (**changed**: `pbr_floor` and `pbr_ceiling` are linear values, 0.013 and 0.87:
+  sRGB 30 to 240).
   A normal map a few pixels wide no longer stops the check.
 
 * **A new version keeps the files it still needs (15 Dec).** A new version of

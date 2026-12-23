@@ -9,6 +9,7 @@ parts define, as the single file did. The parts, in import order:
 * ``config``  - Budget, rules.toml, platform presets, tags, exceptions
 * ``readers`` - glTF, OBJ, textures, the FBX parser, skin weights, UV sets,
   skeleton and lightmap facts
+* ``materials`` - the images each material uses, judged by their slot
 * ``gate``    - the Gatekeeper and its checks (references, PBR, LODs, collision)
 * ``audit``   - naming suggestions, the repository audit, enterprise helpers
 * ``report``  - the Reporter, telemetry, notifications, the skipped-files line

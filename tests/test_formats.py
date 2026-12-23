@@ -2167,8 +2167,16 @@ expect("a well-packed ORM passes with nothing to say", _says(_px_dir / "T_Good_O
 expect("an ORM whose channels were never packed (R = G = B)",
        any("same image" in line for line in _says(_px_dir / "T_Grey_ORM.png")[1]))
 expect("an ORM with occlusion in the metallic slot",
-       any("blue (metallic)" in line and "in-between" in line
+       any("look swapped" in line
            for line in _says(_px_dir / "T_Swap_ORM.png")[1]), _says(_px_dir / "T_Swap_ORM.png"))
+_worn = (90 + _rng.random((256, 256)) * 160).astype(np.uint8)
+_PImg.fromarray(np.stack((_ao, _rough, _worn), -1)).save(_px_dir / "T_Worn_ORM.png")
+_PImg.fromarray(np.stack((_ao, _grey, _grey), -1)).save(_px_dir / "T_Twin_ORM.png")
+expect("worn metal, with values between 0 and 1, is fine", _says(_px_dir / "T_Worn_ORM.png") == ([], []),
+       _says(_px_dir / "T_Worn_ORM.png"))
+expect("a metallic channel that is a copy of the roughness is not",
+       any("blue (metallic) is a copy of the roughness" in line for line in _says(_px_dir / "T_Twin_ORM.png")[1]),
+       _says(_px_dir / "T_Twin_ORM.png"))
 expect("an ORM whose occlusion is nearly black",
        any("red (occlusion) is almost black" in line for line in _says(_px_dir / "T_Dark_ORM.png")[1]))
 expect("an ORM whose roughness is 0 everywhere (smoothness saved as roughness)",

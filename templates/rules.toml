@@ -57,9 +57,9 @@ naming = true
 suffixes = ["_Albedo", "_Normal", "_Roughness"]
 
 # Base colour is how much light a surface reflects (mean, in linear light):
-# charcoal reflects 2%, fresh snow 81%. Outside this band is a note.
+# charcoal reflects 0.02 of it, fresh snow 0.81. Outside this band is a note.
 pbr = true
-pbr_floor = 0.02
+pbr_floor = 0.013
 pbr_ceiling = 0.87
 pbr_suffixes = ["_Albedo", "_Diffuse"]
 

@@ -69,7 +69,7 @@ one asset and gets one budget. If you need per-object budgets, export per object
 | `naming` | bool | true | check for one of `suffixes`. A note by default (`[severity] naming`) |
 | `suffixes` | list | `["_Albedo","_Normal","_Roughness","_BaseColor","_ORM"]` | accepted texture suffixes |
 | `pbr` | bool | true | base colour must be a brightness real surfaces have. A note by default (`[severity] base_colour`) |
-| `pbr_floor` | float | 0.02 | mean light reflected (linear) below this is darker than charcoal. sRGB 39 of 255 |
+| `pbr_floor` | float | 0.013 | mean light reflected (linear) below this is darker than coal. sRGB 30 of 255 |
 | `pbr_ceiling` | float | 0.87 | above this is brighter than fresh snow. sRGB 240 of 255. Until 23 Dec 2026 both limits were read against the stored sRGB values, so a file with its own numbers should check them |
 | `pbr_suffixes` | list | `["_Albedo","_Diffuse","_BaseColor"]` | which suffixes are tested for PBR sanity |
 | `n64_tmem` | bool | false | each texture must fit the Nintendo 64's 4 KB texture memory in the format its colours allow: 16 colours or fewer load as CI4 (4,096 texels: 64x64, 128x32), 256 or fewer as CI8 (2,048: 64x32), more as RGBA16 (2,048). Textures packed in a `.glb` are held to 4,096 texels. On in the `n64` and `n64-pak` presets. The Expansion Pak adds RAM, not texture memory, so the limit is the same with it. `--preset n64-pak` is the budget for one character shown with little else on screen (a cutscene): 3,000 triangles, 4 materials (body, head, face, eyes), a 128 px edge so a 128x32 strip is allowed, the TMEM rule on |
@@ -88,6 +88,16 @@ OpenGL and, flipped, as DirectX; two too smooth to judge gave no verdict; one
 (DamagedHelmet) reads as DirectX in most of its detailed areas, so check that
 kind of result by eye before flipping a map. An animated GIF (or APNG, or animated WebP) gets a note
 whatever the settings: engines import its first frame only.
+
+**What the material says (23 Dec 2026).** A model's own materials are read as well
+(glTF and GLB, FBX, and an OBJ's `.mtl`), so a texture packed inside the file, or one
+whose name says nothing (`image_3.png`), is judged by the slot it is plugged into:
+normal map, metal-roughness, occlusion or base colour. Only the channels the material
+reads are judged. In a glTF the green of a normal map is OpenGL by the format's own
+rule whatever the project's engine, and a mesh whose own tangents turn green over (some
+exporters do that to keep a DirectX map) is judged by its tangents. A surface that glows
+may be black, and metal may be bright. Findings of one kind are said once per model
+("and 5 more base colours"), and the first 96 images of a model are read.
 
 The suffix list is a studio convention, not a universal truth. Change the list
 rather than switching `naming` off: a list documents the convention, a boolean
@@ -116,12 +126,14 @@ flipped_faces = "fail"
 | `size` | fail | a model outside its real-world size range |
 | `naming` | **warn** | a name outside the convention |
 | `power_of_two` | **warn** | a texture size that is not a power of two. The presets for fixed-function machines (`n64` and its like) fail on it |
-| `base_colour` | **warn** | a base colour darker than charcoal or brighter than snow |
+| `base_colour` | **warn** | a base colour darker than coal or brighter than snow (sRGB 30 to 240) |
 | `references` `outside_references` | fail | a missing file; one outside the project |
 | `transforms` | fail | scale or rotation left on the object (when `audit_transforms` is on) |
 | `lod` `collision` `skeleton` `lightmap` | fail | the rules of those tables |
 | `degenerate` | fail | triangles with no area (`[mesh] degenerate` says the same) |
 | `normal_maps` `packed_masks` `animated_images` | warn | what a texture's pixels say (`normal_check` and `mask_check` say the same) |
+| `texture_slots` | warn | an image whose name says one kind of map in a slot of the material that needs another (`Rock_Normal` as base colour) |
+| `transparency` | warn | a glTF material set to blend though nothing in it is see-through: it is sorted and overdrawn for nothing |
 | `broken_vertices` | fail | a corner that is not a number (NaN or infinity) |
 | `unweighted` | fail | vertices of a skinned mesh that no bone moves: they stay behind |
 | `stray_vertices` | warn | a vertex very far from the rest: the bounds stretch out to it |

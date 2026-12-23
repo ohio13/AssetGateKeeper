@@ -347,7 +347,7 @@ power_of_two = true
 naming       = true
 suffixes     = ["_Albedo", "_Normal", "_Roughness"]
 pbr          = true
-pbr_floor    = 0.02            # mean light reflected, linear (sRGB 39/255)
+pbr_floor    = 0.013           # mean light reflected, linear (sRGB 30/255)
 pbr_ceiling  = 0.87            # sRGB 240/255
 pbr_suffixes = ["_Albedo", "_Diffuse"]
 
