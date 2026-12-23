@@ -108,53 +108,70 @@ def _apply_exceptions(budget, exceptions, game_path: str, today=None):
     return budget, notes, expired
 
 
-def mesh_problems(facts: dict, budget, exceptions=(), game_path: str = "", today=None) -> list:
-    """The gate's reasons a static mesh (as Unreal imported it) is over budget."""
+def _judge(budget, problems: list, notes):
+    """Put a finding where [severity] puts its rule: problems, notes or nowhere."""
+    def judge(rule: str, message: str) -> None:
+        look = getattr(budget, "severity_of", None)
+        level = look(rule) if callable(look) else "fail"      # an older gate: it fails
+        if level == "fail":
+            problems.append(message)
+        elif level == "warn" and notes is not None:
+            notes.append(message)
+    return judge
+
+
+def mesh_problems(facts: dict, budget, exceptions=(), game_path: str = "", today=None,
+                  notes=None) -> list:
+    """The gate's reasons a static mesh (as Unreal imported it) is over budget.
+
+    ``notes``, a list, collects what is worth saying without failing the asset."""
     budget, _notes, expired = _apply_exceptions(budget, exceptions, game_path, today)
     problems = []
+    judge = _judge(budget, problems, notes)
     triangles = int(facts.get("triangles", 0))
     if triangles > budget.max_triangles:
-        problems.append(f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
-                        f"(+{triangles - budget.max_triangles:,})")
+        judge("triangles", f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
+                           f"(+{triangles - budget.max_triangles:,})")
     slots = int(facts.get("material_slots", 0))
     if slots > budget.max_material_slots:
-        problems.append(f"{slots} material slots exceeds the {budget.max_material_slots} slot "
-                        "budget (draw calls)")
+        judge("material_slots", f"{slots} material slots exceeds the {budget.max_material_slots} slot "
+                                "budget (draw calls)")
     uvs = facts.get("uv_channels")
     if uvs is not None and int(uvs) > budget.max_uv_channels:
-        problems.append(f"{int(uvs)} UV channels exceeds the {budget.max_uv_channels} channel budget")
+        judge("uv_channels", f"{int(uvs)} UV channels exceeds the {budget.max_uv_channels} channel budget")
     if facts.get("name"):
         try:
             naming = engine_module().mesh_name_problem(str(facts["name"]), budget)
         except Exception:                      # an older gate without the rule
             naming = ""
         if naming:
-            problems.append(naming)
+            judge("naming", naming)
     return problems + expired if problems else problems
 
 
 def texture_problems(facts: dict, budget, engine, exceptions=(), game_path: str = "",
-                     today=None) -> list:
+                     today=None, notes=None) -> list:
     """The gate's reasons a texture (as Unreal imported it) breaks the rules."""
     budget, _notes, expired = _apply_exceptions(budget, exceptions, game_path, today)
     problems = []
+    judge = _judge(budget, problems, notes)
     width, height = int(facts.get("width", 0)), int(facts.get("height", 0))
     if max(width, height) > budget.max_texture_edge:
-        problems.append(f"{width}x{height} exceeds the {budget.max_texture_edge}x"
-                        f"{budget.max_texture_edge} maximum resolution")
+        judge("texture_size", f"{width}x{height} exceeds the {budget.max_texture_edge}x"
+                              f"{budget.max_texture_edge} maximum resolution")
     if budget.require_power_of_two and not (engine.is_power_of_two(width)
                                             and engine.is_power_of_two(height)):
-        problems.append(f"{width}x{height} is not a power of two")
+        judge("power_of_two", f"{width}x{height} is not a power of two")
     if budget.enforce_texture_naming:
         name = str(facts.get("name", ""))
         if hasattr(engine, "texture_name_problem"):
             naming = engine.texture_name_problem(name, budget)
             if naming:
-                problems.append(naming)
+                judge("naming", naming)
         else:                                  # an older gate
             pattern = engine.build_naming_pattern(budget.texture_suffixes)
             if pattern is not None and not pattern.search(name):
-                problems.append("name does not end with a standard suffix "
+                judge("naming", "name does not end with a standard suffix "
                                 f"({', '.join(budget.texture_suffixes)})")
     return problems + expired if problems else problems
 
@@ -197,8 +214,9 @@ def texture_facts(texture) -> dict:
             "name": texture.get_name()}
 
 
-def asset_problems(asset, unreal) -> tuple:
-    """(checked, problems). checked is False for asset types the gate ignores."""
+def asset_problems(asset, unreal, notes=None) -> tuple:
+    """(checked, problems). checked is False for asset types the gate ignores.
+    ``notes``, a list, collects what [severity] only notes."""
     engine = engine_module()
     budget, exceptions = load_rules(engine)
     path = asset.get_path_name()
@@ -207,9 +225,10 @@ def asset_problems(asset, unreal) -> tuple:
         if facts["triangles"] is None:
             return True, ["could not read the triangle count from Unreal, so this mesh was "
                           "NOT checked - fails until it can be"]
-        return True, mesh_problems(facts, budget, exceptions, path)
+        return True, mesh_problems(facts, budget, exceptions, path, notes=notes)
     if isinstance(asset, unreal.Texture2D):
-        return True, texture_problems(texture_facts(asset), budget, engine, exceptions, path)
+        return True, texture_problems(texture_facts(asset), budget, engine, exceptions, path,
+                                      notes=notes)
     return False, []
 
 
@@ -229,8 +248,9 @@ def build_validator_class(unreal):
 
         @unreal.ufunction(override=True)
         def validate_loaded_asset(self, asset, validation_errors):
+            notes = []
             try:
-                checked, problems = asset_problems(asset, unreal)
+                checked, problems = asset_problems(asset, unreal, notes)
             except ImportError:
                 message = ("AssetGatekeeper is not configured on this machine "
                            f"(set {ENV_HOME}); this asset was NOT checked")
@@ -242,6 +262,8 @@ def build_validator_class(unreal):
                 return unreal.DataValidationResult.INVALID, validation_errors
             if not checked:
                 return unreal.DataValidationResult.NOT_VALIDATED, validation_errors
+            for note in notes:                 # shown in the log; the asset still passes
+                self.asset_warning(asset, f"AssetGatekeeper: {note}")
             if not problems:
                 self.asset_passes(asset)
                 return unreal.DataValidationResult.VALID, validation_errors

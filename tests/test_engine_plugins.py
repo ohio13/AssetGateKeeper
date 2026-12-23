@@ -152,6 +152,8 @@ if wanted("contract"):
     shutil.copy(FIXTURES / "mats5.fbx", contract / "heavy.fbx")
     write_png(contract / "brick_Albedo.png", 64, 64)
     write_png(contract / "odd.png", 100, 60)
+    # Names and sizes are notes by default; here they must fail, to be read as failures.
+    (contract / "rules.toml").write_text('[severity]\nnaming = "fail"\npower_of_two = "fail"\n', encoding="utf-8")
     fields = {"file": str, "name": str, "passed": bool, "status": str, "metric": str,
               "problems": list, "warnings": list, "stats": dict}
     for name, should_pass in (("good.fbx", True), ("heavy.fbx", False),
@@ -173,7 +175,7 @@ if wanted("contract"):
                completed.stdout[-300:])
     rules = contract / "rules" / "rules.toml"
     rules.parent.mkdir()
-    rules.write_text("[mesh]\nmax_material_slots = 8\n", encoding="utf-8")
+    rules.write_text('[mesh]\nmax_material_slots = 8\n[severity]\nnaming = "fail"\npower_of_two = "fail"\n', encoding="utf-8")
     completed, verdict = gate_like_plugins(contract / "heavy.fbx", rules)
     expect("--rules (the nearest rules.toml the plug-ins find) is applied",
            verdict is not None and verdict["passed"] is True, (completed.returncode, verdict))
@@ -302,9 +304,10 @@ if wanted("unity"):
         write_png(project / "Assets" / "My Textures" / "héros_odd.png", 100, 60)
         (project / "Assets" / "readme.txt").write_text("not an asset\n", encoding="utf-8")
         # The project's rules.toml sits beside Assets/, where Unity does not import it.
-        (project / "rules.toml").write_text("[mesh]\nmax_material_slots = 4\n", encoding="utf-8")
+        (project / "rules.toml").write_text('[mesh]\nmax_material_slots = 4\n[severity]\nnaming = "fail"\n'
+                                            'power_of_two = "fail"\n', encoding="utf-8")
         # A second rules.toml, nearer the textures: they are checked in a run of their own.
-        (project / "Assets" / "My Textures" / "rules.toml").write_text("[texture]\nmax_edge = 2048\n",
+        (project / "Assets" / "My Textures" / "rules.toml").write_text('[texture]\nmax_edge = 2048\n[severity]\nnaming = "fail"\npower_of_two = "fail"\n',
                                                                      encoding="utf-8")
         slow = WORK / "slow_gate"
         slow.mkdir()
@@ -456,7 +459,8 @@ if wanted("godot"):
         (project / "notes.txt").write_text("not an asset\n", encoding="utf-8")
         (project / "rules.toml").write_text("[mesh]\nmax_triangles = 100\n", encoding="utf-8")
         # A second rules.toml, nearer the textures: they are checked in a run of their own.
-        (project / "textures" / "rules.toml").write_text("[texture]\nmax_edge = 2048\n", encoding="utf-8")
+        (project / "textures" / "rules.toml").write_text('[texture]\nmax_edge = 2048\n[severity]\nnaming = "fail"\npower_of_two = "fail"\n',
+                                                           encoding="utf-8")
         bogus = WORK / "someone_elses_python"
         bogus.mkdir()
         gate_log = WORK / "godot_gate_runs.log"

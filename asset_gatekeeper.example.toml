@@ -59,10 +59,11 @@ degenerate_epsilon = 0.0
 # Longest edge in pixels (width or height, whichever is larger).
 max_edge = 2048
 
-# Reject sizes that are not a power of two (512, 1024, 2048, ...).
+# Check that sizes are a power of two (512, 1024, 2048, ...). A note by default:
+# [severity] below makes it fail.
 power_of_two = true
 
-# Require the filename to end with one of the suffixes below.
+# Check that the filename ends with one of the suffixes below (a note by default).
 naming = true
 
 # Case-insensitive; a trailing index (`_Albedo_02`) is tolerated. Change this
@@ -71,13 +72,25 @@ naming = true
 # out of the box, because that is where most exports come from.
 suffixes = ["_Albedo", "_Normal", "_Roughness", "_BaseColor", "_ORM"]
 
-# PBR value sanitisation: albedo is a reflectance colour, not a painting. Real
-# surfaces sit in a narrow band; pure black absorbs all light and pure white
-# blinds the lighting model. Measured as mean Rec.709 luminance on the 0..1 scale.
+# Base colour is how much light a surface reflects, and real surfaces sit in a
+# narrow band: charcoal reflects 2%, fresh snow 81% (Epic's measured materials).
+# Both limits are the mean in linear light, on the 0..1 scale. A note by default.
 pbr = true
-pbr_floor = 0.02          # 5/255
-pbr_ceiling = 0.94        # 240/255
+pbr_floor = 0.02          # 39 of 255 in an sRGB image
+pbr_ceiling = 0.87        # 240 of 255 in an sRGB image
 pbr_suffixes = ["_Albedo", "_Diffuse", "_BaseColor"]   # normal/roughness maps are not albedo
+
+# --------------------------------------------------------------------------- #
+# What each rule does: "fail" stops the asset, "warn" lets it through with a
+# note, "off" does not look. Uncomment to change one; the full list is in
+# docs/05-RULES-REFERENCE.md. Names, power-of-two sizes and base colour are
+# notes until you say otherwise.
+#
+# [severity]
+# naming = "fail"           # block on names once the team has agreed on them
+# power_of_two = "fail"
+# base_colour = "off"       # stylised art
+# holes = "warn"            # off by default: planes, hair and cloth are open on purpose
 
 # --------------------------------------------------------------------------- #
 # LODs and collision (optional, off until you uncomment a table;

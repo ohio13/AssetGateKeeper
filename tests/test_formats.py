@@ -99,6 +99,8 @@ truth = json.loads((FIXTURES / "truth.json").read_text(encoding="utf-8"))
 generous = agk.Budget(max_triangles=10_000_000, max_material_slots=64, max_bone_influences=64,
                       max_uv_channels=8, enforce_texture_naming=False)
 for name, facts in sorted(truth.items()):
+    if name == "linked3":        # one mesh of 320 placed three times: every copy counts
+        facts = dict(facts, triangles=960)
     path = FIXTURES / f"{name}.fbx"
     summary = agk.read_fbx(path)
     expect(f"{name}: {facts['triangles']} triangles", summary.triangles == facts["triangles"],
@@ -126,8 +128,10 @@ verdict = agk.Gatekeeper(agk.Budget()).check(FIXTURES / "empty.fbx")
 expect("an FBX with no mesh fails as empty", any("no triangles" in p for p in verdict.problems),
        verdict.problems)
 verdict = agk.Gatekeeper(generous).check(FIXTURES / "linked3.fbx")
-expect("linked duplicates count the shared mesh once (320, not 960)",
-       verdict.metric.startswith("320 tris"), verdict.metric)
+expect("linked duplicates count every copy (960), as in a glTF: Unreal imports each one",
+       verdict.metric.startswith("960 tris"), verdict.metric)
+expect("... and the stats keep the shared mesh's own count",
+       dict(verdict.stats).get("unique_triangles") == 320, verdict.stats)
 
 print("1b. FBX mesh memory and texel density (10 Nov 2026)")
 # Measured for glTF and OBJ since 2 Nov; an FBX only warned "not measured for
@@ -144,7 +148,7 @@ expect("a hard-edged, UV-mapped cube is 24 vertices (4 per face), not its 8 corn
 expect("... its density with the assumed 1,024 px texture is 128 px/m (2 m cube, quarter-width UVs)",
        round(cube["texel_density"]) == 128 and cube["assumed_texture"], cube)
 # Flat-shaded fixtures: every polygon corner is its own vertex.
-for name, corners in (("cube_subd3.fbx", 1536), ("linked3.fbx", 960), ("uv3.fbx", 4)):
+for name, corners in (("cube_subd3.fbx", 1536), ("linked3.fbx", 2880), ("uv3.fbx", 4)):
     facts = fbx_preview.measure(FIXTURES / name)
     expect(f"{name}: {corners} vertices (flat shading: one per polygon corner)",
            facts["vertices"] == corners, facts)
@@ -385,9 +389,9 @@ for suffix, fmt in ((".png", "PNG"), (".jpg", "JPEG"), (".tga", "TGA")):
 rows = json_verdicts(run_gate(tex, "--once", "--json"))
 expect("a 512 TGA passes", rows.get("rock_Albedo.tga", {}).get("passed") is True, rows.get("rock_Albedo.tga"))
 expect("a .jpeg passes", rows.get("wood_Albedo.jpeg", {}).get("passed") is True)
-expect("an NPOT TGA fails", "not a power of two" in " ".join(rows.get("npot_Albedo.tga", {}).get("problems", [])))
+expect("an NPOT TGA is noted", "not a power of two" in " ".join(rows.get("npot_Albedo.tga", {}).get("warnings", [])))
 expect("a 4096 JPG fails the 2048 limit", "exceeds" in " ".join(rows.get("huge_Albedo.jpg", {}).get("problems", [])))
-expect("a black JPG albedo fails the PBR floor", "PBR floor" in " ".join(rows.get("black_Albedo.jpg", {}).get("problems", [])))
+expect("a black JPG albedo is noted as too dark", "base colour" in " ".join(rows.get("black_Albedo.jpg", {}).get("warnings", [])))
 expect("a JPEG named .tga is caught", "actually JPEG" in " ".join(rows.get("fake_Albedo.tga", {}).get("problems", [])))
 expect("a PNG named .jpg is caught", "actually PNG" in " ".join(rows.get("fake_Albedo.jpg", {}).get("problems", [])))
 for suffix in (".png", ".jpg", ".tga"):
@@ -731,7 +735,8 @@ _late = agk_validator.mesh_problems(_boss, _budget, _exceptions, "/Game/Characte
 expect("... and the day after it ends, the failure says the exception expired",
        len(_late) == 2 and "expired on 2026-12-01" in _late[1], _late)
 expect("a texture: power of two, size and naming, as the gate words them",
-       agk_validator.texture_problems({"width": 1000, "height": 600, "name": "T_Rock"}, _default, _agk)
+       agk_validator.texture_problems({"width": 1000, "height": 600, "name": "T_Rock"},
+                                      _default.with_severity(naming="fail", power_of_two="fail"), _agk)
        == ["1000x600 is not a power of two",
            "name does not end with a standard suffix "
            f"({_agk.describe_suffixes(_agk.Budget().texture_suffixes)})"]
@@ -739,6 +744,10 @@ expect("a texture: power of two, size and naming, as the gate words them",
                                           _default, _agk)[0].startswith("4096x4096 exceeds")
        and agk_validator.texture_problems({"width": 2048, "height": 1024, "name": "T_Rock_Albedo"},
                                           _default, _agk) == [])
+_ue_notes: list = []
+expect("... and by default the size and the name are notes, not failures",
+       agk_validator.texture_problems({"width": 1000, "height": 600, "name": "T_Rock"}, _default, _agk,
+                                      notes=_ue_notes) == [] and len(_ue_notes) == 2, _ue_notes)
 
 
 class _ValidatorBase:
@@ -1131,7 +1140,9 @@ def write_fbx(path, objects, bones=(), skin=None):
 #: Everything but the four structure tables generous, so the gate's verdict on
 #: the export holds only what those tables say.
 LENIENT = {"max_triangles": 1_000_000, "max_material_slots": 64, "max_uv_channels": 8,
-           "enforce_texture_naming": False, "allow_degenerate": True}
+           "enforce_texture_naming": False, "allow_degenerate": True,
+           # Mesh health needs the exported file: it is the gate's, not the panel's.
+           "severity": tuple((rule, "off") for rule in agk.HEALTH_RULES)}
 
 
 def structure_budget(lod=None, collision=None, skeleton=None, lightmap=None):
@@ -1973,8 +1984,8 @@ for _name, _size in (("T_Red_BaseColor.bmp", (300, 256)), ("T_Red_BaseColor.gif"
     expect(f"{Path(_name).suffix} texture is measured ({_size[0]}x{_size[1]})",
            agk_readers.measure_texture(_open_dir / _name) == _size,
            agk_readers.measure_texture(_open_dir / _name) if (_open_dir / _name).exists() else "")
-expect("... and a bad size still fails it (a 300 px BMP is not a power of two)",
-       any("power of two" in problem for problem in gate_says(_open_dir / "T_Red_BaseColor.bmp", _open_budget)[0]))
+expect("... and a bad size is still said (a 300 px BMP is not a power of two)",
+       any("power of two" in note for note in gate_says(_open_dir / "T_Red_BaseColor.bmp", _open_budget)[1]))
 expect("a renamed file is still caught (a PNG saved as .bmp)",
        _Img.new("RGB", (4, 4)).save(_open_dir / "T_Fake_BaseColor.bmp", "PNG") is None
        and any("actually PNG" in problem for problem in gate_says(_open_dir / "T_Fake_BaseColor.bmp", _open_budget)[0]))
@@ -2348,8 +2359,9 @@ expect("... and with UnitScaleFactor 100 (metres) it is 100 m, named as such",
 _tiny = agk.Budget.from_mapping(agk.parse_rules_text('[mesh]\nunits = "mm"\n'))
 _said = agk.Gatekeeper(_tiny).check(_sz / "SM_Good.glb").warnings
 expect("without a size range nothing is judged, except a size no asset has (a note, not a failure)",
-       not agk.Gatekeeper(agk.Budget()).check(_sz / "SM_Good.glb").warnings
-       and not agk.Gatekeeper(_tiny).check(_sz / "SM_Crate.obj").warnings, _said)
+       not any("largest side" in note for note in agk.Gatekeeper(agk.Budget()).check(_sz / "SM_Good.glb").warnings)
+       and not any("largest side" in note
+                   for note in agk.Gatekeeper(_tiny).check(_sz / "SM_Crate.obj").warnings), _said)
 trimesh.creation.box((120000.0, 1.0, 1.0)).export(_sz / "SM_Road.obj")
 _road = agk.Gatekeeper(agk.Budget()).check(_sz / "SM_Road.obj")
 expect("... a road 120 km long is noted: the unit is almost certainly wrong",

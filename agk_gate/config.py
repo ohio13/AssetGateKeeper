@@ -17,6 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
+from agk_gate.mesh_health import HEALTH_RULES
 from agk_gate.common import (
     DEFAULT_TEXTURE_SUFFIXES, LOG, NAMING_PRESETS, RULES_FILENAME, tomllib,
 )
@@ -25,6 +26,77 @@ from agk_gate.common import (
 # --- #
 # Configuration
 # --- #
+
+#: Every rule the gate judges by, and what a finding does unless ``[severity]``
+#: says otherwise: "fail" blocks the asset, "warn" passes it with a note, "off"
+#: is not looked at (23 Dec 2026). A file that cannot be read always fails.
+RULE_SEVERITY: dict[str, str] = {
+    # budgets
+    "triangles": "fail", "material_slots": "fail", "bone_influences": "fail",
+    "uv_channels": "fail", "mesh_memory": "fail", "texel_density": "fail", "size": "fail",
+    "texture_size": "fail", "texture_memory": "fail", "n64_tmem": "fail",
+    # Friendlier to a project that has not chosen its conventions yet: these
+    # three pass with a note. Block on them with [severity] naming = "fail".
+    "naming": "warn", "power_of_two": "warn", "base_colour": "warn",
+    # structure and links
+    "degenerate": "fail", "references": "fail", "outside_references": "fail",
+    "transforms": "fail", "lod": "fail", "collision": "fail", "skeleton": "fail",
+    "lightmap": "fail",
+    # what the pixels say
+    "normal_maps": "warn", "packed_masks": "warn", "animated_images": "warn",
+    # mesh health (agk_gate/mesh_health.py)
+    **HEALTH_RULES,
+}
+SEVERITIES = ("fail", "warn", "off")
+#: Rules the healer repairs even where they only note.
+HEALABLE_NOTES = ("naming", "power_of_two")
+
+#: The rules in plain words, grouped as the Rules page shows them.
+RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("Budgets", (
+        ("triangles", "Too many triangles"), ("material_slots", "Too many material slots"),
+        ("bone_influences", "Too many bones on one vertex"), ("uv_channels", "Too many UV channels"),
+        ("mesh_memory", "Mesh uses too much memory"), ("size", "Wrong real-world size"),
+        ("texture_size", "Texture too large"), ("texture_memory", "Texture uses too much memory"),
+        ("texel_density", "Texture detail outside the range"),
+        ("n64_tmem", "Texture too big for the N64's texture memory"))),
+    ("Conventions", (
+        ("naming", "Name does not follow the convention"),
+        ("power_of_two", "Texture size is not a power of two"),
+        ("base_colour", "Base colour too dark or too bright to be real"),
+        ("animated_images", "Animated image: only its first frame is used"))),
+    ("Files and structure", (
+        ("references", "A file it needs is missing"),
+        ("outside_references", "It points at a file outside the project"),
+        ("transforms", "Scale or rotation left on the object"), ("lod", "LOD rules"),
+        ("collision", "Collision rules"), ("skeleton", "Skeleton rules"),
+        ("lightmap", "Lightmap UV rules"))),
+    ("Mesh health", (
+        ("broken_vertices", "Corrupt vertex positions"),
+        ("unweighted", "Skinned vertices no bone moves"),
+        ("degenerate", "Triangles with no area"), ("flipped_faces", "Faces pointing the wrong way"),
+        ("normals", "Missing or broken normals"), ("uvs", "Missing or broken UVs"),
+        ("skin_weights", "Bone weights that do not add up to 1"),
+        ("duplicate_faces", "The same face twice"), ("stray_vertices", "A vertex far from the model"),
+        ("loose_vertices", "Vertices no face uses"),
+        ("split_vertices", "Every edge split: more vertices than needed"),
+        ("holes", "Holes in the surface"))),
+    ("Texture pixels", (
+        ("normal_maps", "Normal maps"), ("packed_masks", "Packed masks"))),
+)
+
+
+class Finding(str):
+    """A sentence of a verdict that knows its rule. A plain str everywhere else."""
+
+    rule = ""
+
+    @classmethod
+    def of(cls, rule: str, text: str) -> "Finding":
+        found = cls(text)
+        found.rule = rule
+        return found
+
 
 @dataclass(frozen=True)
 class Budget:
@@ -63,6 +135,11 @@ class Budget:
     naming_conventions: tuple = ()
     degenerate_epsilon: float = 0.0       # optional extra: any area at or below this (units^2)
 
+    # - severity - #
+    # ((rule, "fail" | "warn" | "off"), ...) from [severity]; a rule that is not
+    # named keeps RULE_SEVERITY's default (see severity_of).
+    severity: tuple[tuple[str, str], ...] = ()
+
     # - filters - #
     # Globs that look like assets but are not: review renders, 4x paint sources,
     # hashed build caches. From [filters] exclude. Empty by default.
@@ -90,8 +167,13 @@ class Budget:
     # narrow band; pure black absorbs everything and pure white blinds the
     # lighting model, which is why graders ask for it to be clamped.
     pbr_check: bool = True
-    pbr_floor: float = 0.02               # 5/255: below this, albedo is "pure black"
-    pbr_ceiling: float = 0.94             # 240/255: above this, albedo is "pure white"
+    # Mean reflectance in linear light, the scale measured materials are listed
+    # in: Epic's chart runs from charcoal and fresh asphalt (0.02) to fresh snow
+    # (0.81), and the ceiling leaves room for pale paint. Until 23 Dec 2026 the
+    # limits were read against the stored (sRGB) values, so anything short of
+    # near-black passed.
+    pbr_floor: float = 0.02               # sRGB 39/255
+    pbr_ceiling: float = 0.87             # sRGB 240/255
     pbr_suffixes: tuple[str, ...] = ("_Albedo", "_Diffuse", "_BaseColor")
 
     # - geometric boundary profiling - #
@@ -177,6 +259,45 @@ class Budget:
 
     # Which platform profile produced this budget (for the log line only).
     platform: str = ""
+
+    def severity_of(self, rule: str) -> str:
+        """What a finding of ``rule`` does: "fail", "warn" or "off".
+
+        [severity] first; then the older switches that said it for one rule
+        ([mesh] degenerate, [texture] normal_check and mask_check, ...)."""
+        for name, level in self.severity:
+            if name == rule:
+                return level
+        if rule == "degenerate":
+            if self.allow_degenerate:
+                return "off"
+            return {"block": "fail", "warn": "warn", "allow": "off"}[self.degenerate_mode]
+        if rule == "normal_maps":
+            return self.normal_check
+        if rule == "packed_masks":
+            return self.mask_check
+        if rule == "engine_map":           # follows the packed-mask switch, never fails
+            return "off" if self.severity_of("packed_masks") == "off" else "warn"
+        return RULE_SEVERITY.get(rule, "fail")
+
+    def sort_findings(self, problems, warnings=()) -> tuple[tuple, tuple]:
+        """Each finding where its rule's severity puts it: (problems, warnings).
+        One with no rule - a file that cannot be read - stays where it is."""
+        failed, noted = [], []
+        for item in problems:
+            level = self.severity_of(item.rule) if getattr(item, "rule", "") else "fail"
+            if level == "fail":
+                failed.append(item)
+            elif level == "warn":
+                noted.append(item)
+        noted.extend(item for item in warnings if not getattr(item, "rule", "")
+                     or self.severity_of(item.rule) != "off")
+        return tuple(failed), tuple(noted)
+
+    def with_severity(self, **levels: str) -> "Budget":
+        """This budget with some rules' severity replaced."""
+        kept = tuple(item for item in self.severity if item[0] not in levels)
+        return replace(self, severity=kept + tuple(sorted(levels.items())))
 
     def __post_init__(self) -> None:
         """Reject impossible budgets at construction, wherever they came from.
@@ -293,7 +414,8 @@ class Budget:
         _reject_unknown(document, ("mesh", "texture", "server", "healer",
                                    "platforms", "platform", "tags", "tagging",
                                    "preset", "notify", "filters", "exceptions", "totals",
-                                   "naming", "lod", "collision", "skeleton", "lightmap"),
+                                   "naming", "lod", "collision", "skeleton", "lightmap",
+                                   "severity"),
                         "the rules file")
         filters = document.get("filters") or {}
         if not isinstance(filters, dict):
@@ -406,6 +528,7 @@ class Budget:
             exclude=defaults.exclude if exclude is None else exclude,
             include=defaults.include if include is None else include,
             libraries=defaults.libraries if libraries is None else libraries,
+            severity=_read_severities(document.get("severity")),
             pbr_check=defaults.pbr_check if pbr_check is None else pbr_check,
             n64_tmem=defaults.n64_tmem if n64_tmem is None else n64_tmem,
             normal_check=defaults.normal_check if normal_check is None else normal_check,
@@ -820,6 +943,27 @@ def _read_naming(table, texture_suffixes, mesh_prefixes) -> tuple:
     return tuple(conventions)
 
 
+def _read_severities(table) -> tuple[tuple[str, str], ...]:
+    """[severity]: ((rule, level), ...). true reads as "fail" and false as "off"."""
+    if table is None:
+        return ()
+    if not isinstance(table, dict):
+        raise ConfigError("[severity] must be a table, such as naming = \"fail\"")
+    found = []
+    for rule, value in table.items():
+        if rule not in RULE_SEVERITY:
+            close = difflib.get_close_matches(str(rule), RULE_SEVERITY, n=1)
+            raise ConfigError(f"[severity].{rule} is not a rule"
+                              + (f"; did you mean {close[0]}?" if close else "")
+                              + f" (rules: {', '.join(RULE_SEVERITY)})")
+        level = {True: "fail", False: "off"}.get(value) if isinstance(value, bool) \
+            else value.strip().lower() if isinstance(value, str) else None
+        if level not in SEVERITIES:
+            raise ConfigError(f'[severity].{rule} must be "fail", "warn" or "off", got {value!r}')
+        found.append((rule, level))
+    return tuple(sorted(found))
+
+
 def _read_severity(texture: dict, key: str) -> Optional[str]:
     """[texture] normal_check / mask_check: "warn", "fail" or "off" (true = warn,
     false = off)."""
@@ -871,6 +1015,9 @@ PLATFORM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     # The hull limits are numbers a target can tighten; require, name matching
     # and convexity are switches and stay project-wide.
     "collision": ("max_hulls", "max_hull_vertices"),
+    # [tags.props.severity] naming = "fail". A profile may turn a rule up or down
+    # but not off (checked in _overlay_profile), as with every other switch here.
+    "severity": tuple(RULE_SEVERITY),
 }
 
 
@@ -931,6 +1078,9 @@ def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
             "max_texture_edge": texture,
             "max_uv_channels": uv,
             "max_bone_influences": influences,
+            # Fixed-function hardware cannot draw any other size, so there it
+            # blocks; elsewhere it is a note.
+            **({"severity": {"power_of_two": "fail"}} if power_of_two and not pbr else {}),
         },
         "document": {
             "mesh": {
@@ -950,6 +1100,7 @@ def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
                 "character": {"max_triangles": character},
                 "prop": {"max_triangles": prop},
             },
+            **({"severity": {"power_of_two": "fail"}} if power_of_two and not pbr else {}),
         },
     }
 
@@ -1071,6 +1222,7 @@ def preset_summary() -> list[dict[str, object]]:
             "max_material_slots": document["mesh"]["max_material_slots"],  # type: ignore[index]
             "power_of_two": texture["power_of_two"],
             "pbr": texture["pbr"],
+            "severity": dict(document.get("severity") or {}),
         })
     return rows
 
@@ -1195,6 +1347,9 @@ def _overlay_profile(document: dict, profile: dict, where: str,
                     f"{where}.{key} is not a known section "
                     f"(known: {', '.join(sorted(PLATFORM_SECTION_KEYS))})")
             _reject_unknown(value, allowed, f"{where}.{key}")
+            if key == "severity" and any(level in ("off", False) for level in value.values()):
+                raise ConfigError(f'{where}.severity cannot turn a rule "off" for one profile; '
+                                  'use "warn", or [severity] for the whole project')
             base = merged.get(key) or {}
             if not isinstance(base, dict):
                 raise ConfigError(f"[{key}] must be a table")

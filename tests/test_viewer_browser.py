@@ -1218,6 +1218,50 @@ with sync_playwright() as playwright:
     expect("Save writes the new size and keeps [tags.doors.lod] (it used to keep only the polygons)",
            _doors.get("size") == [1.8, 2.5] and (_doors.get("lod") or {}).get("min_levels") == 1
            and _doors.get("max_triangles") == 900, _doors)
+
+    print("11c. what each rule does: fail, note or off (23 Dec 2026)")
+    def _level(rule):
+        return admin.locator(f'#severity-rows select[data-rule="{rule}"]')
+    def _save():
+        admin.click("#save")
+        admin.wait_for_function("() => document.getElementById('dirty').textContent === "
+                                "'all changes saved' && !document.getElementById('save').disabled",
+                                timeout=15000)
+        return ahs.agk.parse_rules(game / "rules.toml")
+    expect("the panel lists every rule but the two its own panel sets",
+           admin.locator("#severity-rows select").count() == len(ahs.agk.RULE_SEVERITY) - 2,
+           admin.locator("#severity-rows select").count())
+    expect("it shows what the file says: names note, the N64 needs power of two, triangles fail",
+           _level("naming").input_value() == "warn" and _level("power_of_two").input_value() == "fail"
+           and _level("triangles").input_value() == "fail" and _level("holes").input_value() == "off",
+           [_level(rule).input_value() for rule in ("naming", "power_of_two", "triangles", "holes")])
+    expect("saving a page nobody changed adds no rule that only repeats the gate's own",
+           set(_save().get("severity") or {}) <= {"power_of_two"},
+           ahs.agk.parse_rules(game / "rules.toml").get("severity"))
+    _level("naming").select_option("fail")
+    _level("holes").select_option("warn")
+    _level("references").select_option("off")
+    _level("degenerate").select_option("warn")
+    if "--shots" in sys.argv:
+        admin.locator("#severity-panel").screenshot(path=str(WORK / "severity.png"))
+    _saved = _save()
+    _written = _saved.get("severity") or {}
+    expect("... and the changed ones are written; an off the older switch says is said there",
+           (_written.get("naming"), _written.get("holes"), _written.get("degenerate"))
+           == ("fail", "warn", "warn") and "references" not in _written
+           and _saved["mesh"]["check_references"] is False, _saved)
+    admin.reload()
+    admin.wait_for_function("() => document.querySelectorAll('#severity-rows select').length > 0"
+                            " && document.getElementById('project-path').value !== ''", timeout=15000)
+    expect("... and read back the same",
+           [_level(rule).input_value() for rule in ("naming", "holes", "references", "degenerate")]
+           == ["fail", "warn", "off", "warn"],
+           [_level(rule).input_value() for rule in ("naming", "holes", "references", "degenerate")])
+    admin.select_option("#preset", "pc")
+    expect("a platform preset sets the size and base-colour rules it is about",
+           _level("power_of_two").input_value() in ("warn", "off")
+           and _level("base_colour").input_value() == "warn",
+           [_level("power_of_two").input_value(), _level("base_colour").input_value()])
     admin.close()
     first.shutdown()
     first.server_close()

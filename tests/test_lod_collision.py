@@ -457,7 +457,8 @@ for budget, label in ((agk.Budget(), "Budget()"), (agk.Budget.from_mapping({}), 
     touched = []
     for path in generated + shipped:
         verdict = check(path, budget)
-        words = " ".join(verdict.problems + verdict.warnings) + verdict.metric
+        words = " ".join(line for line in verdict.problems + verdict.warnings
+                         if getattr(line, "rule", "") not in agk.HEALTH_RULES) + verdict.metric
         if ("LOD" in words or "collision" in words or "hull" in words
                 or any(key.startswith(("lod", "collision")) or key == "max_hull_vertices"
                        for key, _ in verdict.stats)):

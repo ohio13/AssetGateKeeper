@@ -3479,6 +3479,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scan_blocked": "" if self._scan_target() else NO_PROJECT_MESSAGE,
                 "document": document,
                 "presets": agk.preset_summary(),
+                "severity": severity_rows(),
                 "audit": list_audit(server.db_path, 25),
                 "scan": server.scanner.snapshot(),
             })
@@ -3765,6 +3766,8 @@ class Handler(BaseHTTPRequestHandler):
                     texture.pop(key, None)
             if not texture.get("normal_convention"):
                 texture.pop("normal_convention", None)
+        if "severity" in submitted:
+            tidy_severity(merged, submitted)
         # An empty "Check only" box means everything: no `include = []` line.
         filters = merged.get("filters")
         if isinstance(filters, dict):
@@ -5152,6 +5155,47 @@ def merge_rules_document(existing: dict, submitted: dict) -> dict:
 #: so it can only be a plain word. `[actors.*]` looks like TOML but is neither a
 #: valid table name nor something the matcher could ever hit.
 TAG_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")
+
+
+def severity_rows() -> list[dict]:
+    """The rules the page's "What each rule does" panel lists. The two texture
+    pixel checks are left out: their own panel sets them."""
+    return [{"rule": rule, "group": group, "label": label, "default": agk.RULE_SEVERITY[rule]}
+            for group, rules in agk.RULE_WORDS for rule, label in rules
+            if rule not in PIXEL_RULES]
+
+
+#: [severity] name -> the [texture] key the page's Texture checks panel writes.
+PIXEL_RULES = {"normal_maps": "normal_check", "packed_masks": "mask_check"}
+#: [severity] name -> where its older on/off switch is.
+RULE_SWITCHES = {"naming": ("texture", "naming"), "power_of_two": ("texture", "power_of_two"),
+                 "base_colour": ("texture", "pbr"), "references": ("mesh", "check_references")}
+
+
+def tidy_severity(merged: dict, submitted: dict) -> None:
+    """Keep [severity] to what the project changed.
+
+    A level that is the gate's own, or an "off" the older switch already says, is
+    left out, so a file nobody customised stays readable by an older gate."""
+    levels = merged.get("severity")
+    if not isinstance(levels, dict):
+        return
+    mesh = merged.get("mesh") or {}
+    for rule, level in list(levels.items()):
+        word = {True: "fail", False: "off"}.get(level, level) if isinstance(level, bool) else level
+        home, key = RULE_SWITCHES.get(rule, ("", ""))
+        if rule == "degenerate":
+            # allow_degenerate says off; [mesh] degenerate may say something else.
+            redundant = (word == "off" and mesh.get("allow_degenerate") is True) or (
+                word == "fail" and not mesh.get("allow_degenerate") and "degenerate" not in mesh)
+        else:
+            redundant = word == agk.RULE_SEVERITY.get(rule) or (
+                word == "off" and home and (merged.get(home) or {}).get(key) is False)
+        if redundant or (rule in PIXEL_RULES
+                         and PIXEL_RULES[rule] in (submitted.get("texture") or {})):
+            levels.pop(rule)
+    if not levels:
+        merged.pop("severity")
 
 
 def validate_tag_names(document: dict) -> None:

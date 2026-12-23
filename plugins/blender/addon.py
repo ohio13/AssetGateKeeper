@@ -322,6 +322,9 @@ class AGK_PT_panel(bpy.types.Panel):
                         _wrapped_label(column, problem, context, icon="ERROR", alert=True)
                     if report.get("metric"):
                         _wrapped_label(box, f"measured: {report['metric']}", context)
+                # What the gate noted without failing the asset ([severity] warn).
+                for note in report.get("warnings", []):
+                    _wrapped_label(box, f"note: {note}", context, icon="INFO")
 
         column = layout.column(align=True)
         column.label(text="Engine")

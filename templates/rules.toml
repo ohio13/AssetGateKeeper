@@ -47,7 +47,8 @@ require_indexed = false
 # Longest edge in pixels.
 max_edge = 2048
 
-# Older hardware and every mobile GPU want power-of-two sizes.
+# Older hardware wants power-of-two sizes, and Unreal streams no other. A note
+# by default; [severity] below makes it fail.
 power_of_two = true
 
 # Require one of the suffixes below. Studio conventions differ - if yours are
@@ -55,12 +56,24 @@ power_of_two = true
 naming = true
 suffixes = ["_Albedo", "_Normal", "_Roughness"]
 
-# Albedo is a reflectance colour, not a painting: mean luminance outside this
-# band is almost always an authoring mistake.
+# Base colour is how much light a surface reflects (mean, in linear light):
+# charcoal reflects 2%, fresh snow 81%. Outside this band is a note.
 pbr = true
 pbr_floor = 0.02
-pbr_ceiling = 0.94
+pbr_ceiling = 0.87
 pbr_suffixes = ["_Albedo", "_Diffuse"]
+
+# --------------------------------------------------------------------------- #
+# What each rule does: "fail" stops the asset, "warn" lets it through with a
+# note, "off" does not look. Uncomment to change one; the full list is in
+# docs/05-RULES-REFERENCE.md. Names, power-of-two sizes and base colour are
+# notes until you say otherwise.
+#
+# [severity]
+# naming = "fail"           # block on names once the team has agreed on them
+# power_of_two = "fail"
+# base_colour = "off"       # stylised art
+# holes = "warn"            # off by default: planes, hair and cloth are open on purpose
 
 # --------------------------------------------------------------------------- #
 # LODs and collision (optional, off until you uncomment a table)

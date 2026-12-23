@@ -1253,8 +1253,15 @@ _dark = _io.BytesIO()
 Image.new("RGB", (1000, 1000), (0, 0, 0)).save(_dark, format="PNG")
 h_dark = aws.create_asset(h_db, h_data, "dark.png", _dark.getvalue())
 status, body = h_client.json(f"/api/assets/{h_dark['id']}/heal")
+expect("a dark texture is offered its name and size (its brightness is a note, not a failure)",
+       status == 200 and body["healable"] and len(body["changes"]) == 2
+       and any("power of two" in line for line in body["problems"]), body)
+_strict_rules = WORK / "heal_strict"
+_strict_rules.mkdir(exist_ok=True)
+(_strict_rules / "rules.toml").write_text('[severity]\nbase_colour = "fail"\n', encoding="utf-8")
+body = aws.heal_asset(h_db, h_data, h_dark["id"], apply=False, rules_root=str(_strict_rules))
 expect("a fix that would still fail says why",
-       status == 200 and not body["healable"] and "luminance" in body["reason"], body)
+       not body["healable"] and "base colour" in body["reason"], body)
 status, body = h_client.call(f"/api/assets/{h_png['id']}/heal", "POST", b"",
                              headers={"Origin": "https://evil.example"})[:2]
 expect("another website cannot trigger a fix", status == 403, str(status))
@@ -2389,8 +2396,9 @@ _os_time = time.time() + 5
 os.utime(_ck_rules / "rules.toml", (_os_time, _os_time))
 _unity = aws.check_asset(ck_db, ck_data, _crate["id"], rules_root=str(_ck_rules))
 expect("... the rules changed to a Unity project: the normal map is fine, re-checked",
-       _unity is not _checked and not {item["name"]: item for item in _unity["files"]}
-       ["T_Crate_N.png"]["warnings"], _unity["files"])
+       _unity is not _checked and not any(
+           "engine reads" in note for note in {item["name"]: item for item in _unity["files"]}
+           ["T_Crate_N.png"]["warnings"]), _unity["files"])
 _frames = [Image.new("RGB", (64, 64), (i * 50, 80, 80)) for i in range(3)]
 _gif = _io.BytesIO()
 _frames[0].save(_gif, format="GIF", save_all=True, append_images=_frames[1:])

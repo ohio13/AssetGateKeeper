@@ -212,8 +212,8 @@ degenerate_epsilon = 0.0     # optional extra area floor in world units squared 
 
 [texture]
 max_edge = 2048              # longest edge, in pixels
-power_of_two = true          # reject 1000x560, accept 512x256
-naming = true                # require a standard map suffix
+power_of_two = true          # note 1000x560, accept 512x256 ([severity] makes it fail)
+naming = true                # note a name without a standard map suffix
 suffixes = ["_Albedo", "_Normal", "_Roughness"]   # case-insensitive, allows _Albedo_02
 n64_tmem = false             # N64: each texture fits the 4 KB TMEM for its colours (on in the n64 preset)
 ```
@@ -327,15 +327,18 @@ platform. An unknown profile name is a config error (exit 2), not a silent fallb
 
 ### 3. PBR value sanitisation
 
-Albedo is a *reflectance colour*, not a painting: real surfaces live in a narrow
-band, pure black absorbs everything, pure white blinds the lighting model.
-`_Albedo` and `_Diffuse` textures are sampled at 64×64 and measured by mean Rec. 709
-luminance (and by how much of the image is clipped to the extremes):
+Base colour is *how much light a surface reflects*, and real surfaces live in a
+narrow band: on Epic's chart of measured materials charcoal reflects 2% and fresh
+snow 81%. Base colour textures (`pbr_suffixes`) are sampled at 64×64 and measured by
+mean luminance in **linear light**, the scale those charts use (and by how much of
+the image is clipped to the extremes). See-through pixels are left out:
 
 ```
-FAILED: albedo mean luminance 0.000 is below the PBR floor 0.02 (near-black absorbs all light)
-FAILED: albedo mean luminance 1.000 is above the PBR ceiling 0.94 (near-white blinds the lighting model)
+note: base colour reflects 0.4% of the light on average, below the 2% floor: darker than charcoal, so light barely shows on it
+note: base colour reflects 95% of the light on average, above the 87% ceiling: brighter than fresh snow, so it glows in strong light (fine for polished metal)
 ```
+
+It is a note; `[severity] base_colour = "fail"` blocks on it.
 
 Normal and roughness maps are never checked — a flat violet normal map is correct,
 and a pure-white roughness map is correct. Thresholds live in `[texture]`

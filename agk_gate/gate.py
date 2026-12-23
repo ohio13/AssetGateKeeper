@@ -13,13 +13,14 @@ from typing import Optional, Sequence
 from urllib.parse import unquote
 
 from agk_gate import texture_checks
+from agk_gate.mesh_health import health_findings
 from agk_gate.common import (
     engine_module, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, MESH_SUFFIXES,
-    TEXTURE_SUFFIXES, walk_files,
+    TEXTURE_SUFFIXES, walk_files, np,
 )
 from agk_gate.config import (
-    AssetError, Budget, BudgetException, DEFAULT_TAG_SIMILARITY, EXCEPTION_WARN_DAYS,
-    is_normal_name, _mb, mesh_memory_bytes, resolve_tag, TAG_MODES, texture_memory_bytes,
+    AssetError, Budget, BudgetException, DEFAULT_TAG_SIMILARITY, EXCEPTION_WARN_DAYS, Finding,
+    HEALABLE_NOTES, is_normal_name, _mb, mesh_memory_bytes, resolve_tag, TAG_MODES, texture_memory_bytes,
     Verdict,
 )
 from agk_gate.readers import (
@@ -266,46 +267,46 @@ def orphaned_files(root: Path, scope=None, libraries=(), in_library: Optional[li
 # PBR value sanitisation
 # --- #
 
-def _luma(pixel: tuple[int, int, int]) -> float:
-    """Rec. 709 luminance on the 0..1 scale the shader will see."""
-    return (0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2]) / 255.0
-
-
 def pbr_violation(path: Path, budget: Budget) -> Optional[str]:
-    """Is this albedo inside the range a physically based shader can use?
+    """Is this base colour inside the range real surfaces have?
 
-    Sampled at 64x64: a 4k texture costs the same as a 512 to inspect, and an
-    albedo that is uniformly black or white is uniform at any resolution.
+    The mean reflectance in linear light - the scale measured materials are
+    listed in, and what the shader works with - against ``pbr_floor`` and
+    ``pbr_ceiling``. See-through pixels are left out: the colour behind a leaf's
+    alpha is never drawn. Sampled at 64x64: a 4k texture costs the same as a 512
+    to inspect, and one that is uniformly black is so at any resolution.
     """
-    if Image is None:            # pragma: no cover - Pillow is optional
+    if Image is None or np is None:            # pragma: no cover - Pillow is optional
         return None
     try:
         with Image.open(path) as image:
-            image = image.convert("RGB")
-            image.thumbnail((64, 64), Image.BILINEAR)
-            # Pillow 12+ renamed it (getdata goes in Pillow 14, 2027-10).
-            flatten = getattr(image, "get_flattened_data", None) or image.getdata
-            pixels = list(flatten())
+            image = image.convert("RGBA")
+            image.thumbnail((64, 64), Image.BOX)
+            pixels = np.asarray(image, dtype=np.float64).reshape(-1, 4) / 255.0
     except Exception as exc:     # unreadable: the texture check already fails it
         LOG.debug("pbr: cannot sample %s: %s", path.name, exc)
         return None
-    if not pixels:
+    solid = pixels[:, 3] > 0.03
+    pixels = pixels[solid, :3] if solid.any() else pixels[:, :3]
+    if not len(pixels):
         return None
-
-    luminances = [_luma(pixel) for pixel in pixels]
-    mean = sum(luminances) / len(luminances)
+    linear = np.where(pixels <= 0.04045, pixels / 12.92, ((pixels + 0.055) / 1.055) ** 2.4)
+    weights = np.array([0.2126, 0.7152, 0.0722])
+    mean = float((linear @ weights).mean())
     if mean < budget.pbr_floor:
-        return (f"albedo mean luminance {mean:.3f} is below the PBR floor "
-                f"{budget.pbr_floor:g} (near-black absorbs all light)")
+        return (f"base colour reflects {mean:.1%} of the light on average, below the "
+                f"{budget.pbr_floor:.0%} floor: darker than charcoal, so light barely shows on it")
     if mean > budget.pbr_ceiling:
-        return (f"albedo mean luminance {mean:.3f} is above the PBR ceiling "
-                f"{budget.pbr_ceiling:g} (near-white blinds the lighting model)")
+        return (f"base colour reflects {mean:.0%} of the light on average, above the "
+                f"{budget.pbr_ceiling:.0%} ceiling: brighter than fresh snow, so it glows in "
+                "strong light (fine for polished metal)")
 
     # A texture can average mid-grey and still be two clipped extremes.
-    extreme = sum(1 for value in luminances if value <= 0.01 or value >= 0.99)
-    if extreme / len(luminances) > 0.9:
-        return (f"{extreme * 100 // len(luminances)}% of albedo pixels are clipped to "
-                f"black or white (mean {mean:.3f}); the surface has no usable variance")
+    stored = pixels @ weights
+    extreme = float(((stored <= 0.01) | (stored >= 0.99)).mean())
+    if extreme > 0.9:
+        return (f"{extreme:.0%} of the base colour is pure black or pure white: "
+                "no surface detail is left in it")
     return None
 
 
@@ -638,29 +639,28 @@ def lod_collision_problems(path: Path, structure: Optional[dict], budget: "Budge
                 how = {".obj": ".obj cannot carry LODs: export FBX with an LOD group"}.get(
                     suffix, "export an LOD group" if suffix in FBX_SUFFIXES
                     else "add them as MSFT_lod levels or as nodes named <mesh>_LOD1, ...")
-                problems.append(f"no LODs (LOD0 only); at least {need} levels are required: "
-                                f"add {missing} ({how})")
+                problems.append(Finding.of("lod", f"no LODs (LOD0 only); at least {need} levels are required: "
+                                f"add {missing} ({how})"))
             else:
-                problems.append(f"{levels} LOD levels in '{shortest[0]}'; at least {need} are "
-                                f"required: add {missing}")
+                problems.append(Finding.of("lod", f"{levels} LOD levels in '{shortest[0]}'; at least {need} are "
+                                f"required: add {missing}"))
         limit = budget.lod_max_ratio
         if limit:
             for name, counts, _source in chains:
                 for level in range(1, len(counts)):
                     above, here = counts[level - 1], counts[level]
                     if here == 0:
-                        problems.append(f"LOD{level} of '{name}' has no triangles: re-export it "
-                                        "or remove the level")
+                        problems.append(Finding.of("lod", f"LOD{level} of '{name}' has no triangles: re-export it "
+                                        "or remove the level"))
                     elif above and here / above > limit:
                         # The largest count that passes: int(0.29 * 100) is 28 in
                         # floating point, yet 29 / 100 passes a 0.29 limit.
                         allowed = int(limit * above)
                         while (allowed + 1) / above <= limit:
                             allowed += 1
-                        problems.append(
-                            f"LOD{level} of '{name}' keeps {here / above:.2f} of LOD{level - 1}'s "
+                        problems.append(Finding.of("lod", f"LOD{level} of '{name}' keeps {here / above:.2f} of LOD{level - 1}'s "
                             f"triangles ({here:,} of {above:,}); at most {limit:g} is allowed: "
-                            f"reduce it to {allowed:,} triangles or fewer")
+                            f"reduce it to {allowed:,} triangles or fewer"))
 
     if collision_on:
         if structure is None:
@@ -678,23 +678,22 @@ def lod_collision_problems(path: Path, structure: Optional[dict], budget: "Budge
         metrics.append(f"{len(shapes)} collision")
         if budget.collision_require and not shapes and not structure.get("skinned"):
             example = render_names[0] if render_names else path.stem
-            problems.append(f"no collision: a static mesh needs a UCX_ (or UBX_/USP_/UCP_) mesh "
+            problems.append(Finding.of("collision", f"no collision: a static mesh needs a UCX_ (or UBX_/USP_/UCP_) mesh "
                             f"named after its render mesh, such as UCX_{example}_00 (a skinned mesh "
-                            "is exempt: it uses a physics asset)")
+                            "is exempt: it uses a physics asset)"))
         if budget.collision_name_match and render_names:
             orphans = [shape[0] for shape in shapes if not collision_target(shape[0], render_names)]
             if orphans:
                 prefix = orphans[0].split("_", 1)[0].upper()
-                problems.append(
-                    f"collision mesh{'es' if len(orphans) > 1 else ''} {_name_list(orphans)} "
+                problems.append(Finding.of("collision", f"collision mesh{'es' if len(orphans) > 1 else ''} {_name_list(orphans)} "
                     f"match{'' if len(orphans) > 1 else 'es'} no render mesh, so Unreal ignores "
                     f"{'them' if len(orphans) > 1 else 'it'} on import: name "
                     f"{'each' if len(orphans) > 1 else 'it'} {prefix}_<mesh> or {prefix}_<mesh>_00 "
                     f"after {'one of ' if len(render_names) > 1 else ''}{_name_list(render_names)} "
-                    "(case matters)")
+                    "(case matters)"))
         if budget.collision_max_hulls and len(hulls) > budget.collision_max_hulls:
-            problems.append(f"{len(hulls)} convex hulls (UCX_) exceed the {budget.collision_max_hulls} "
-                            f"hull budget: merge or remove {len(hulls) - budget.collision_max_hulls}")
+            problems.append(Finding.of("collision", f"{len(hulls)} convex hulls (UCX_) exceed the {budget.collision_max_hulls} "
+                            f"hull budget: merge or remove {len(hulls) - budget.collision_max_hulls}"))
         cap = budget.collision_max_hull_vertices
         if cap:
             heavy = [shape for shape in hulls if shape[1] > cap]
@@ -702,23 +701,23 @@ def lod_collision_problems(path: Path, structure: Optional[dict], budget: "Budge
                 named = ", ".join(f"'{shape[0]}' ({shape[1]:,} vertices)" for shape in heavy[:3])
                 if len(heavy) > 3:
                     named += f" and {len(heavy) - 3} more"
-                problems.append(f"collision hull{'s' if len(heavy) > 1 else ''} {named} "
+                problems.append(Finding.of("collision", f"collision hull{'s' if len(heavy) > 1 else ''} {named} "
                                 f"{'are' if len(heavy) > 1 else 'is'} over the {cap}-vertex hull "
-                                f"limit: simplify {'them' if len(heavy) > 1 else 'it'}")
+                                f"limit: simplify {'them' if len(heavy) > 1 else 'it'}"))
         if budget.collision_convex:
             flat = [shape[0] for shape in hulls if shape[3]]
             dented = [shape for shape in hulls if not shape[3] and shape[2] is not None
                       and shape[2] > HULL_CONCAVITY_TOLERANCE]
             untested = [shape[0] for shape in hulls if not shape[3] and shape[2] is None]
             if flat:
-                problems.append(f"collision hull{'s' if len(flat) > 1 else ''} {_name_list(flat)} "
+                problems.append(Finding.of("collision", f"collision hull{'s' if len(flat) > 1 else ''} {_name_list(flat)} "
                                 f"{'are' if len(flat) > 1 else 'is'} flat (no volume): Unreal "
-                                "cannot build a convex hull from a plane; give it thickness")
+                                "cannot build a convex hull from a plane; give it thickness"))
             for name, _vertices, concavity, _flat in dented:
-                problems.append(f"collision hull '{name}' is not convex (a dent {_share(concavity)} "
+                problems.append(Finding.of("collision", f"collision hull '{name}' is not convex (a dent {_share(concavity)} "
                                 "of its size): Unreal replaces it with its convex hull on import, "
                                 "filling the dent; split it into convex pieces "
-                                f"({name.split('_', 1)[0]}_<mesh>_00, _01, ...)")
+                                f"({name.split('_', 1)[0]}_<mesh>_00, _01, ...)"))
             if untested:
                 warnings.append(f"collision hull{'s' if len(untested) > 1 else ''} "
                                 f"{_name_list(untested)} not tested for convexity (compressed, "
@@ -947,8 +946,8 @@ class Gatekeeper:
                 LOG.debug("unexpected error inspecting %s", path, exc_info=True)
                 verdict = Verdict(path, (f"could not be checked ({_describe_unexpected(exc)})",),
                                   unreadable=True)
-            if verdict.problems and self.healer is not None:
-                verdict = self._heal(path, verdict)
+            if self.healer is not None:
+                verdict = self._heal_or_keep(path, verdict)
         finally:
             self.budget = previous
             self._naming = (build_naming_pattern(previous.texture_suffixes)
@@ -993,6 +992,34 @@ class Gatekeeper:
                 return self.tag_budgets[tag], tag, warning
         return self.tag_budgets[tag], tag, warning
 
+    def _heal_or_keep(self, path: Path, verdict: Verdict) -> Verdict:
+        """Heal what fails - and, since healing was asked for, what is only noted.
+
+        A name or a size the healer can fix is a note by default (RULE_SEVERITY),
+        so for the healer those rules count as failures; when it can do nothing
+        safe the verdict stays what it was."""
+        noted = {getattr(item, "rule", "") for item in verdict.warnings} & set(HEALABLE_NOTES)
+        if not verdict.problems and not noted:
+            return verdict
+        if not noted:
+            return self._heal(path, verdict)
+        usual = self.budget
+        self.budget = usual.with_severity(**dict.fromkeys(HEALABLE_NOTES, "fail"))
+        try:
+            fixable = tuple(item for item in verdict.warnings
+                            if getattr(item, "rule", "") in HEALABLE_NOTES)
+            strict = replace(verdict, problems=verdict.problems + fixable, warnings=tuple(
+                item for item in verdict.warnings if item not in fixable))
+            healed = self._heal(path, strict)
+        finally:
+            self.budget = usual
+        if healed is strict:
+            return verdict
+        if not healed.passed:                  # a dry run: what a real heal would do
+            return replace(verdict, warnings=verdict.warnings + tuple(
+                item for item in healed.warnings if item.startswith("--heal would:")))
+        return healed
+
     def _heal(self, path: Path, verdict: Verdict) -> Verdict:
         """Attempt a repair, then re-inspect with the same budget.
 
@@ -1017,7 +1044,8 @@ class Gatekeeper:
             LOG.warning("healing %s did not satisfy the budget: %s",
                         result.path.name, healed.reason)
             return verdict
-        return Verdict(result.path, (), healed.metric, healed.stats, result.modifications)
+        return Verdict(result.path, (), healed.metric, healed.stats, result.modifications,
+                       healed.warnings)
 
     def _inspect(self, path: Path) -> Verdict:
         suffix = path.suffix.lower()
@@ -1049,9 +1077,13 @@ class Gatekeeper:
                 unique = triangles
             if unique != triangles:
                 stats.append(("unique_triangles", unique))
+        elif path.suffix.lower() in FBX_SUFFIXES and triangles:
+            unique = read_fbx(path).unique_triangles
+            if unique and unique != triangles:
+                stats.append(("unique_triangles", unique))
         naming = mesh_name_problem(path.stem, self.budget)
         if naming:
-            problems.append(naming)
+            problems.append(Finding.of("naming", naming))
 
         if triangles == 0:
             # A zero-triangle mesh is never a legitimate export: it means a
@@ -1060,9 +1092,10 @@ class Gatekeeper:
         else:
             limit = self.budget.max_triangles
             if triangles > limit:
-                problems.append(
+                problems.append(Finding.of(
+                    "triangles",
                     f"{triangles:,} triangles exceeds the {limit:,} budget (+{triangles - limit:,})"
-                )
+                ))
 
         try:
             slots = count_material_slots(path)
@@ -1073,9 +1106,10 @@ class Gatekeeper:
             stats.append(("material_slots", slots))
             limit = self.budget.max_material_slots
             if slots > limit:
-                problems.append(
+                problems.append(Finding.of(
+                    "material_slots",
                     f"{slots:,} material slots exceeds the {limit:,} slot budget (draw calls)"
-                )
+                ))
 
         undecodable = gltf_undecodable_compression(path)
         if undecodable:
@@ -1104,9 +1138,10 @@ class Gatekeeper:
                 stats.append(("max_bone_influences", influences))
                 limit = self.budget.max_bone_influences
                 if influences > limit:
-                    problems.append(
+                    problems.append(Finding.of(
+                        "bone_influences",
                         f"{influences} bone weights on one vertex exceeds the {limit} influence limit"
-                    )
+                    ))
 
         try:
             uv_channels = count_uv_channels(path)
@@ -1118,7 +1153,8 @@ class Gatekeeper:
                 stats.append(("uv_channels", uv_channels))
                 limit = self.budget.max_uv_channels
                 if uv_channels > limit:
-                    problems.append(f"{uv_channels} UV channels exceeds the {limit} channel limit")
+                    problems.append(Finding.of(
+                        "uv_channels", f"{uv_channels} UV channels exceeds the {limit} channel limit"))
 
         # [skeleton] and [lightmap]: off by default, read only when a rule is on.
         if self.budget.skeleton_checked:
@@ -1126,7 +1162,7 @@ class Gatekeeper:
         if self.budget.lightmap_checked:
             self._check_lightmap(path, problems, warnings, metrics, stats)
 
-        if (not self.budget.allow_degenerate and self.budget.degenerate_mode != "allow"
+        if (self.budget.severity_of("degenerate") != "off"
                 and not undecodable):
             try:
                 degenerate = count_degenerate_triangles(path, self.budget.degenerate_epsilon,
@@ -1136,9 +1172,18 @@ class Gatekeeper:
             else:
                 stats.append(("degenerate_triangles", degenerate))
                 if degenerate:
-                    message = (f"{degenerate:,} degenerate triangles (flat or zero-area) - Nanite "
-                               f"and ray tracing compute garbage from these")
-                    (warnings if self.budget.degenerate_mode == "warn" else problems).append(message)
+                    problems.append(Finding.of(
+                        "degenerate", f"{degenerate:,} degenerate triangles (flat or zero-area) - Nanite "
+                                      "and ray tracing compute garbage from these"))
+
+        # Is the mesh sound (23 Dec 2026)? Inside every budget and still broken:
+        # NaN vertices, inside-out faces, no UVs, skin no bone moves.
+        if triangles and not undecodable:
+            try:
+                problems.extend(Finding.of(rule, text) for rule, text
+                                in health_findings(path, self.budget.severity_of))
+            except Exception as exc:          # a health read must never break the verdict
+                warnings.append(f"mesh health not checked ({_describe_unexpected(exc)})")
 
         try:
             packed = embedded_texture_sizes(path)
@@ -1159,19 +1204,21 @@ class Gatekeeper:
             # packed textures are not decoded here, so only that ceiling is checked.
             over_tmem = [(label, width, height) for label, width, height in packed
                          if self.budget.n64_tmem and width * height > N64_TMEM_TEXELS["CI4"]]
-            for found, wording in ((too_big, f"exceeds the {edge}x{edge} maximum resolution"),
-                                   (not_pot, "is not a power of two"),
-                                   (over_tmem, "has more texels than the N64's 4 KB texture "
+            for rule, found, wording in (
+                                   ("texture_size", too_big, f"exceeds the {edge}x{edge} maximum resolution"),
+                                   ("power_of_two", not_pot, "is not a power of two"),
+                                   ("n64_tmem", over_tmem, "has more texels than the N64's 4 KB texture "
                                                "memory holds at any colour depth (4,096)")):
                 if len(found) <= 3:
-                    problems.extend(f"embedded texture '{label}' {width}x{height} {wording}"
-                                    for label, width, height in found)
+                    problems.extend(
+                        Finding.of(rule, f"embedded texture '{label}' {width}x{height} {wording}")
+                        for label, width, height in found)
                 else:
                     named = ", ".join(f"'{label}' {width}x{height}" for label, width, height in found[:3])
                     verb = (wording.replace("exceeds", "exceed").replace("is not a power", "are not powers")
                             .replace("has more", "have more"))
-                    problems.append(f"{len(found)} embedded textures {verb} ({named} and "
-                                    f"{len(found) - 3} more)")
+                    problems.append(Finding.of(rule, f"{len(found)} embedded textures {verb} ({named} and "
+                                                     f"{len(found) - 3} more)"))
 
         # Memory (G2) and texel density (G8): measured when budgeted, or when a
         # [[totals]] line needs the number.
@@ -1199,10 +1246,11 @@ class Gatekeeper:
                     if self.budget.max_mesh_mb:
                         metrics.append(f"~{_mb(size)}")
                         if size > self.budget.max_mesh_mb * 1024 * 1024:
-                            problems.append(
+                            problems.append(Finding.of(
+                                "mesh_memory",
                                 f"~{_mb(size)} estimated GPU memory exceeds the "
                                 f"{self.budget.max_mesh_mb:g} MB mesh budget "
-                                f"({facts['vertices']:,} vertices)")
+                                f"({facts['vertices']:,} vertices)"))
                 if want_texel:
                     density = facts["texel_density"]
                     if density is None:
@@ -1214,11 +1262,13 @@ class Gatekeeper:
                                    if facts["assumed_texture"] else "")
                         low, high = self.budget.texel_density_min, self.budget.texel_density_max
                         if density < low:
-                            problems.append(f"texel density {density:,.0f} px/m is below the "
-                                            f"{low:,.0f} px/m minimum{assumed}")
+                            problems.append(Finding.of(
+                                "texel_density", f"texel density {density:,.0f} px/m is below the "
+                                            f"{low:,.0f} px/m minimum{assumed}"))
                         elif density > high:
-                            problems.append(f"texel density {density:,.0f} px/m is above the "
-                                            f"{high:,.0f} px/m maximum{assumed}")
+                            problems.append(Finding.of(
+                                "texel_density", f"texel density {density:,.0f} px/m is above the "
+                                            f"{high:,.0f} px/m maximum{assumed}"))
                         if facts["without_uv"]:
                             warnings.append(f"{facts['without_uv']} mesh(es) without UVs are "
                                             "not in the texel density")
@@ -1227,7 +1277,7 @@ class Gatekeeper:
         # metres, against [mesh] size (per category in [tags.<name>]); without a
         # range, only a size no real asset has (under 1 mm, over 10 km) is noted.
         ranged = bool(self.budget.size_min or self.budget.size_max)
-        if ranged or self.budget.size_check != "off":
+        if (ranged or self.budget.size_check != "off") and self.budget.severity_of("size") != "off":
             try:
                 dims, said = mesh_size(path, self.budget.mesh_units)
             except Exception as exc:          # a measurement must never break the verdict
@@ -1241,7 +1291,7 @@ class Gatekeeper:
                         metrics.append(_metres(largest))
                         problem = size_problem(dims, self.budget.size_min, self.budget.size_max, said)
                         if problem:
-                            problems.append(problem)
+                            problems.append(Finding.of("size", problem))
                     elif self.budget.size_check == "warn":
                         absurd = size_problem(dims, ABSURD_SIZE[0], ABSURD_SIZE[1], said,
                                               limits="what any real asset measures "
@@ -1260,8 +1310,9 @@ class Gatekeeper:
                       if not (item[0] in seen_written or seen_written.add(item[0]))]
             broken_names = {written for written, _target in broken}
             for written, _target in broken:
-                problems.append(
-                    f"missing reference '{written}' (broken link: the engine cannot load it)")
+                problems.append(Finding.of(
+                    "references",
+                    f"missing reference '{written}' (broken link: the engine cannot load it)"))
             if broken:
                 stats.append(("broken_references", len(broken)))
             # A reference that leaves the watch folder is a build-machine failure
@@ -1275,17 +1326,19 @@ class Gatekeeper:
                                     "folder ([mesh] allow_outside_references is on)"
                                     for written, _target in escaped)
                 else:
-                    problems.extend(
+                    problems.extend(Finding.of(
+                        "outside_references",
                         f"reference '{written}' points outside the project folder "
                         "(the build machine will not have it; set "
-                        "allow_outside_references in [mesh] if it is a shared library)"
+                        "allow_outside_references in [mesh] if it is a shared library)")
                         for written, _target in escaped)
                 stats.append(("outside_references", len(escaped)))
 
         # Transform/pivot/index audits are opt-in (see Budget.audit_transforms).
         if self.budget.audit_transforms or self.budget.require_indexed:
             try:
-                problems.extend(transform_audit(path, self.budget))
+                problems.extend(Finding.of("transforms", text)
+                                for text in transform_audit(path, self.budget))
             except Exception as exc:      # an audit must never break the verdict
                 LOG.debug("transform audit failed for %s: %s", path.name, exc)
 
@@ -1304,8 +1357,8 @@ class Gatekeeper:
                 metrics.extend(found[2])
                 stats.extend(found[3])
 
-        return Verdict(path, tuple(problems), " / ".join(metrics), tuple(stats),
-                       warnings=tuple(warnings))
+        failed, noted = self.budget.sort_findings(problems, warnings)
+        return Verdict(path, failed, " / ".join(metrics), tuple(stats), warnings=noted)
 
     def _check_skeleton(self, path: Path, problems: list, warnings: list, metrics: list,
                         stats: list) -> None:
@@ -1321,7 +1374,9 @@ class Gatekeeper:
             return
         if not skeleton or not skeleton["bones"]:
             return                            # nothing skinned: the rules do not apply
-        skeleton_problems(skeleton, budget, problems, warnings, metrics, stats)
+        found: list = []
+        skeleton_problems(skeleton, budget, found, warnings, metrics, stats)
+        problems.extend(Finding.of("skeleton", text) for text in found)
 
     def _check_lightmap(self, path: Path, problems: list, warnings: list, metrics: list,
                         stats: list) -> None:
@@ -1337,7 +1392,9 @@ class Gatekeeper:
         except Exception as exc:              # a lightmap read must never break the verdict
             warnings.append(f"lightmap UVs not checked ({_describe_unexpected(exc)})")
             return
-        lightmap_problems(facts, budget, problems, warnings, metrics, stats)
+        found: list = []
+        lightmap_problems(facts, budget, found, warnings, metrics, stats)
+        problems.extend(Finding.of("lightmap", text) for text in found)
 
     # - textures - #
 
@@ -1351,16 +1408,20 @@ class Gatekeeper:
 
         limit = self.budget.max_texture_edge
         if max(width, height) > limit:
-            problems.append(f"{width}x{height} exceeds the {limit}x{limit} maximum resolution")
+            problems.append(Finding.of(
+                "texture_size", f"{width}x{height} exceeds the {limit}x{limit} maximum resolution"))
 
         if self.budget.require_power_of_two and not (is_power_of_two(width) and is_power_of_two(height)):
-            problems.append(f"{width}x{height} is not a power of two")
+            problems.append(Finding.of(
+                "power_of_two", f"{width}x{height} is not a power of two"
+                + ("" if self.budget.severity_of("power_of_two") == "fail"
+                   else ": some engines will not stream it or make its mip maps")))
 
         n64_format = ""
         if self.budget.n64_tmem:
             n64_format, tmem_problem = n64_tmem_check(path, width, height)
             if tmem_problem:
-                problems.append(tmem_problem)
+                problems.append(Finding.of("n64_tmem", tmem_problem))
 
         # GPU memory in the target's compressed format, mips included (G2).
         texture_format = (self.budget.normal_format if is_normal_name(path)
@@ -1370,13 +1431,14 @@ class Gatekeeper:
         if self.budget.max_texture_mb:
             memory_metric = f" ~{_mb(memory)} {texture_format.upper()}"
             if memory > self.budget.max_texture_mb * 1024 * 1024:
-                problems.append(f"~{_mb(memory)} as {texture_format.upper()} with mips exceeds the "
-                                f"{self.budget.max_texture_mb:g} MB texture budget")
+                problems.append(Finding.of(
+                    "texture_memory", f"~{_mb(memory)} as {texture_format.upper()} with mips exceeds the "
+                                      f"{self.budget.max_texture_mb:g} MB texture budget"))
 
         if self._naming is not None:
             naming_problem = texture_name_problem(path.stem, self.budget)
             if naming_problem:
-                problems.append(naming_problem)
+                problems.append(Finding.of("naming", naming_problem))
 
         # PBR sanitisation applies to albedo/diffuse only: a normal map is
         # allowed to be flat violet-blue, and a roughness map is allowed to be
@@ -1384,34 +1446,36 @@ class Gatekeeper:
         if self.budget.pbr_check and self._is_pbr(path):
             violation = pbr_violation(path, self.budget)
             if violation:
-                problems.append(violation)
+                problems.append(Finding.of("base_colour", violation))
 
         warnings: list[str] = []
         if path.suffix.lower() not in HEADER_ONLY_TEXTURES:
             moving = texture_checks.animation_warning(path)
             if moving:
-                warnings.append(moving)
+                problems.append(Finding.of("animated_images", moving))
             # What the pixels say (17 Nov 2026): normal maps and packed masks.
-            for severity, findings in self._pixel_findings(path):
-                (problems if severity == "fail" else warnings).extend(findings)
+            problems.extend(self._pixel_findings(path))
 
-        return Verdict(path, tuple(problems),
+        failed, noted = self.budget.sort_findings(problems, warnings)
+        return Verdict(path, failed,
                        f"{width}x{height}{memory_metric}" + (f" {n64_format}" if n64_format else ""),
                        (("width", width), ("height", height), ("memory_kb", memory // 1024)),
-                       warnings=tuple(warnings))
+                       warnings=noted)
 
     def _pixel_findings(self, path: Path) -> list:
-        found = []
+        budget, found = self.budget, []
         is_normal, _ = texture_checks.normal_name_convention(path)
-        if is_normal and self.budget.normal_check != "off":
-            found.append((self.budget.normal_check, texture_checks.normal_findings(
-                path, texture_checks.expected_convention(self.budget))))
-        layout = texture_checks.packed_layout(path)
-        if layout and self.budget.mask_check != "off":
-            found.append((self.budget.mask_check, texture_checks.mask_findings(path, layout)))
-        note = texture_checks.engine_map_note(path, self.budget)
-        if note and self.budget.mask_check != "off":
-            found.append(("warn", [note]))            # a name, not the pixels: never a failure
+        if is_normal and budget.severity_of("normal_maps") != "off":
+            found.extend(Finding.of("normal_maps", text) for text in texture_checks.normal_findings(
+                path, texture_checks.expected_convention(budget)))
+        if budget.severity_of("packed_masks") != "off":
+            layout = texture_checks.packed_layout(path)
+            if layout:
+                found.extend(Finding.of("packed_masks", text)
+                             for text in texture_checks.mask_findings(path, layout))
+            note = texture_checks.engine_map_note(path, budget)
+            if note:                       # a name, not the pixels: never a failure
+                found.append(Finding.of("engine_map", note))
         return found
 
     def _is_pbr(self, path: Path) -> bool:

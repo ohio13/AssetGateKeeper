@@ -1,7 +1,7 @@
 name: Asset Gatekeeper
 
 # Drops the gate onto the pull request: a mesh that blows a budget, a texture
-# that is not a power of two, or a .gltf pointing at a texture nobody committed
+# that is too large, or a .gltf pointing at a texture nobody committed
 # turns the PR red before an artist ever opens the engine.
 #
 # Set the folder to gate with the workflow input, the ASSET_DIR environment

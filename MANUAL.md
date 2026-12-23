@@ -347,9 +347,15 @@ power_of_two = true
 naming       = true
 suffixes     = ["_Albedo", "_Normal", "_Roughness"]
 pbr          = true
-pbr_floor    = 0.02            # 5/255, mean Rec.709 luminance
-pbr_ceiling  = 0.94            # 240/255
+pbr_floor    = 0.02            # mean light reflected, linear (sRGB 39/255)
+pbr_ceiling  = 0.87            # sRGB 240/255
 pbr_suffixes = ["_Albedo", "_Diffuse"]
+
+# ------------------------------------------------- what each rule does
+[severity]                      # "fail", "warn" (a note) or "off"
+naming       = "fail"           # a note by default, like the next two
+power_of_two = "fail"
+base_colour  = "warn"
 
 # -------------------------------------------------------------- filters
 [filters]

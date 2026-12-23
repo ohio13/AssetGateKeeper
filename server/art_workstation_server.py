@@ -1764,8 +1764,11 @@ def heal_asset(db_path: str | Path, data_dir: Path, asset_id: int, apply: bool,
         if not staged.is_file():
             raise WorkstationError("the stored file is missing", 410)
         before = agk.Gatekeeper(budget).check(staged)
-        answer["problems"] = list(before.problems)
-        if before.passed:
+        # A name or a size is a note by default, and still worth offering to fix.
+        fixable = [note for note in before.warnings
+                   if getattr(note, "rule", "") in agk.HEALABLE_NOTES]
+        answer["problems"] = list(before.problems) + fixable
+        if before.passed and not fixable:
             answer["reason"] = f"it already passes {label}"
             if apply:
                 raise WorkstationError(answer["reason"], 409)

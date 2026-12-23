@@ -1,5 +1,28 @@
 # Unreleased (on `main`)
 
+* **Choose what each rule does (23 Dec).** A new `[severity]` table, and a panel on
+  the Rules page, set every rule to fail, note or off, for the project or one
+  category. **Changed:** names, power-of-two sizes and base colour are now notes by
+  default, so a first check of a project is not a wall of failures. Block on them
+  again with `[severity] naming = "fail"`, `power_of_two = "fail"` and
+  `base_colour = "fail"`; the N64-class presets still fail on size. A file that
+  cannot be read always fails. The healer, the Workstation's "Fix a copy" and the
+  Maya, Houdini, 3ds Max, Blender and Unreal plug-ins follow the table.
+
+* **Mesh health (23 Dec).** The gate looks at the geometry itself: corrupt
+  positions and skinned vertices no bone moves fail; flipped faces, inside-out
+  meshes, missing or inverted normals, textured meshes without UVs, duplicate
+  faces, stray and loose vertices, and needlessly split edges get a note. Holes
+  are off by default. Tried on 240 published models: 56 get a note, none fails.
+
+* **Accuracy (23 Dec).** An FBX that places one mesh several times counts every
+  copy, as a glTF did (**changed**: triangle counts of such files go up; the
+  stats keep the shared mesh's own count). A skinned glTF is measured where its
+  bones put it, and sparse accessors are read. Base colour is judged in linear
+  light against Epic's measured materials, without see-through pixels
+  (**changed**: `pbr_floor` and `pbr_ceiling` are linear values, 0.02 and 0.87).
+  A normal map a few pixels wide no longer stops the check.
+
 * **A new version keeps the files it still needs (15 Dec).** A new version of
   a model sent on its own (the textures did not change) used to arrive with
   none of them: grey in the viewer, "missing" in the check, nothing on the

@@ -112,6 +112,10 @@ jobs:
       - name: Skeleton and lightmap UV suite
         run: python tests/test_skeleton_lightmap.py
 
+      # Broken geometry, posed sizes and [severity]: every model is built in the test.
+      - name: Mesh health and severity suite
+        run: python tests/test_mesh_health.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 
