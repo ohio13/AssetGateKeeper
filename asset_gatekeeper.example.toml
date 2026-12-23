@@ -55,6 +55,14 @@ degenerate_ratio = 1e-06
 # (world units squared). 0 = off.
 degenerate_epsilon = 0.0
 
+# Unreal's Nanite, usually for one kind of mesh ([tags.environment] nanite = true):
+# static meshes are then held to nanite_max_triangles instead.
+# nanite = false
+# nanite_max_triangles = 1000000
+
+# Khronos' own validator on every glTF (npm install -g gltf-validator).
+# gltf_validator = false
+
 [texture]
 # Longest edge in pixels (width or height, whichever is larger).
 max_edge = 2048

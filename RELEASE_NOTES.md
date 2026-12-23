@@ -1,5 +1,14 @@
 # Unreleased (on `main`)
 
+* **What the engine will do with a file (23 Dec).** The gate reads Unity's `.meta`
+  and Godot's `.import` beside each file and notes settings that spoil a good
+  texture: a normal map imported as colour, a mask read as sRGB, Read/Write left on,
+  no compression or mip maps. A green channel the engine flips on import is allowed
+  for. `[mesh] nanite = true` (usually for one category) gives static meshes a Nanite
+  budget and notes what Nanite cannot draw. `[mesh] gltf_validator = true` runs
+  Khronos' own validator. The Unreal plug-in checks compression, sRGB and the
+  mesh's Nanite switch in the editor.
+
 * **Today's platforms, several at once (23 Dec).** New presets: PS5 / Xbox Series,
   Switch 2, Steam Deck, Quest 2 and Quest 3 apart, three phone tiers, web and web
   banner. `--targets ps5,switch2,quest3`, `targets = [...]` or the boxes on the

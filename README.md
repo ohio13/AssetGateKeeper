@@ -60,6 +60,7 @@ asset-gatekeeper path/to/Exports           # keep watching; a pop-up on each fai
 | | name ends in a map name (`_BaseColor`, `_Normal`, `_ORM`, …) | a note |
 | | base colour a real surface could have | a note |
 | | normal maps for the wrong engine, masks never packed | a note |
+| | Unity or Godot import settings that spoil it | a note |
 
 USD (`.usd` `.usda` `.usdc` `.usdz`) and Collada (`.dae`) need the free open-source readers that `Install_Extras.bat` adds. Closed formats that need the vendor's software (Maya `.mb`, 3ds Max `.max`, ZBrush `.ztl`, Substance `.spp`) are not read; the scan names them and says what to export.
 
