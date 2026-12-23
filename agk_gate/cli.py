@@ -28,6 +28,7 @@ from agk_gate.common import (
     is_candidate, LOG, Observer, polypaint_module, REMOTE_RULES_ENV, RULES_CACHE_FILENAME,
     RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, trimesh, __version__, walk_files,
 )
+from agk_gate.engine_settings import sidecar_paths
 from agk_gate.config import (
     AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS,
     HEALABLE_NOTES, load_rules, MemoryTotal, preset_summary, PRESETS, resolve_budget,
@@ -307,19 +308,20 @@ def dependency_paths(path: Path) -> list[Path]:
     every place an engine would look for each texture (so a texture that turns
     up in the fallback location invalidates the cached "missing reference").
     """
+    settings = list(sidecar_paths(path))         # the engine's import settings beside it
     if path.suffix.lower() in FBX_SUFFIXES:
         try:
             references = read_fbx(path).references
         except AssetError:
-            return []
-        found: list[Path] = []
+            return settings
+        found: list[Path] = settings
         for _written, candidates in references:
             for candidate in candidates:
                 normalised = candidate.replace("\\", "/")
                 found.append(path.parent / normalised)
                 found.append(path.parent / normalised.rsplit("/", 1)[-1])
         return found
-    return [target for _written, target in resolve_references(path)]
+    return settings + [target for _written, target in resolve_references(path)]
 
 
 def _verdict_to_json(verdict: Verdict, root: Path) -> dict:

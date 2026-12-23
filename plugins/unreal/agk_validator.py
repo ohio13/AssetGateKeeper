@@ -129,9 +129,12 @@ def mesh_problems(facts: dict, budget, exceptions=(), game_path: str = "", today
     problems = []
     judge = _judge(budget, problems, notes)
     triangles = int(facts.get("triangles", 0))
-    if triangles > budget.max_triangles:
-        judge("triangles", f"{triangles:,} triangles exceeds the {budget.max_triangles:,} budget "
-                           f"(+{triangles - budget.max_triangles:,})")
+    # The mesh's own Nanite switch decides here, not [mesh] nanite: the editor knows.
+    nanite = bool(facts.get("nanite")) and hasattr(budget, "nanite_max_triangles")
+    limit = budget.nanite_max_triangles if nanite else budget.max_triangles
+    if triangles > limit:
+        judge("triangles", f"{triangles:,} triangles exceeds the {limit:,} {'Nanite ' if nanite else ''}budget "
+                           f"(+{triangles - limit:,})")
     slots = int(facts.get("material_slots", 0))
     if slots > budget.max_material_slots:
         judge("material_slots", f"{slots} material slots exceeds the {budget.max_material_slots} slot "
@@ -173,6 +176,16 @@ def texture_problems(facts: dict, budget, engine, exceptions=(), game_path: str 
             if pattern is not None and not pattern.search(name):
                 judge("naming", "name does not end with a standard suffix "
                                 f"({', '.join(budget.texture_suffixes)})")
+    kind = engine.kind_of(Path(str(facts.get("name", "")) + ".png")) if hasattr(engine, "kind_of") else ""
+    compression, srgb = str(facts.get("compression") or "").upper(), facts.get("srgb")
+    if kind == "normal" and compression and "NORMALMAP" not in compression:
+        judge("import_settings", "a normal map without the Normalmap compression setting: it is lit wrongly; "
+                                 "set Compression Settings to Normalmap (and sRGB off)")
+    elif kind in ("roughness", "metallic", "occlusion", "height", "packed") and srgb is True:
+        judge("import_settings", "read as sRGB colour, but it holds data: its values come out too dark; "
+                                 "untick sRGB (Compression Settings: Masks does it)")
+    elif kind == "base_colour" and srgb is False:
+        judge("import_settings", "a colour map read as linear data: it comes out washed out; tick sRGB")
     return problems + expired if problems else problems
 
 
@@ -185,6 +198,10 @@ def static_mesh_facts(mesh, unreal) -> dict:
              "name": mesh.get_name() if hasattr(mesh, "get_name") else ""}
     try:
         facts["triangles"] = int(mesh.get_num_triangles(0))
+    except Exception:
+        pass
+    try:                                       # UE 5: the asset's own Nanite switch
+        facts["nanite"] = bool(mesh.get_editor_property("nanite_settings").get_editor_property("enabled"))
     except Exception:
         pass
     try:
@@ -209,9 +226,15 @@ def static_mesh_facts(mesh, unreal) -> dict:
 
 
 def texture_facts(texture) -> dict:
-    return {"width": int(texture.blueprint_get_size_x()),
-            "height": int(texture.blueprint_get_size_y()),
-            "name": texture.get_name()}
+    facts = {"width": int(texture.blueprint_get_size_x()),
+             "height": int(texture.blueprint_get_size_y()),
+             "name": texture.get_name()}
+    for name, key in (("srgb", "srgb"), ("compression_settings", "compression")):
+        try:                                   # None = could not be read: nothing is said
+            facts[key] = texture.get_editor_property(name)
+        except Exception:
+            pass
+    return facts
 
 
 def asset_problems(asset, unreal, notes=None) -> tuple:

@@ -54,6 +54,9 @@ Two consequences worth knowing before you debug anything:
 | `audit_transforms` | bool | false | report non-zero object transforms (review, not failure) |
 | `require_indexed` | bool | false | report non-indexed meshes |
 | `max_download_mb` | float | 0 (off) | web: the most a browser may fetch to show the model, counting the file and every texture and buffer it names. Khronos' 3D Commerce guidelines ask for 3 MB for one model in view and 500 KB in a banner (the `web` and `web-ad` presets) |
+| `nanite` | bool | false | Unreal's Nanite draws these meshes. Usually for one category: `[tags.environment] nanite = true`. A static mesh is then held to `nanite_max_triangles` in place of `max_triangles`; a skinned one keeps the ordinary budget. A glTF that asks for what Nanite cannot draw (see-through materials, morph targets) gets a note. With `targets`, it counts only where Nanite runs (`pc`, `ps5`) |
+| `nanite_max_triangles` | int | 1000000 | Nanite draws only the detail a pixel shows, so this budget is about disk space, download and build time |
+| `gltf_validator` | bool | false | run Khronos' own validator on every `.gltf` and `.glb`: its errors fail, its warnings are notes. Free and open source: `npm install -g gltf-validator`, or its `gltf_validator` program on the PATH. Without it each file gets a note saying so |
 | `size` | [min, max] | none | the model's real-world size: its largest side in metres, 0 for no limit on one side (`[0.3, 2.0]` for a crate). Usually set per category: `[tags.doors] size = [1.8, 3.0]`. A model outside it fails, and a unit mix-up that explains it is named (`100x too big: written in centimetres, read as metres?`) |
 | `units` | string | "m" | the unit of OBJ, PLY, STL and OFF files, which carry none: `"m"`, `"cm"`, `"mm"`, `"in"` or `"ft"`. glTF is metres; an FBX, USD, 3MF or Collada file says its own unit |
 | `size_check` | string | "warn" | without a `size`, a model whose largest side is under 1 mm or over 10 km gets a note: no real asset is that size. `"off"` turns the note off |
@@ -89,6 +92,17 @@ OpenGL and, flipped, as DirectX; two too smooth to judge gave no verdict; one
 (DamagedHelmet) reads as DirectX in most of its detailed areas, so check that
 kind of result by eye before flipping a map. An animated GIF (or APNG, or animated WebP) gets a note
 whatever the settings: engines import its first frame only.
+
+**What the engine will do with it (23 Dec 2026).** Unity and Godot keep a file's
+import settings beside it (`Rock_N.png.meta`, `rock_normal.png.import`). Where one is
+there, the gate reads it (it never writes it) and says when a good texture will come
+out wrong: a normal map imported as an ordinary texture, a roughness or packed map
+read as sRGB colour, a colour map read as data, Read/Write left on (a second copy in
+memory), no compression, no mip maps. The kind of map comes from the file's name. A
+normal map the engine turns over as it imports it (Unity's Flip Green Channel, Godot's
+Invert Y) is expected the other way round. The Unreal plug-in asks the same of a
+texture's compression and sRGB settings, and gives a mesh with Nanite switched on the
+Nanite budget.
 
 **What the material says (23 Dec 2026).** A model's own materials are read as well
 (glTF and GLB, FBX, and an OBJ's `.mtl`), so a texture packed inside the file, or one
@@ -136,6 +150,9 @@ flipped_faces = "fail"
 | `normal_maps` `packed_masks` `animated_images` | warn | what a texture's pixels say (`normal_check` and `mask_check` say the same) |
 | `texture_slots` | warn | an image whose name says one kind of map in a slot of the material that needs another (`Rock_Normal` as base colour) |
 | `transparency` | warn | a glTF material set to blend though nothing in it is see-through: it is sorted and overdrawn for nothing |
+| `import_settings` | warn | Unity or Godot will import the file wrongly (below); in the Unreal editor, the texture's compression and sRGB settings |
+| `nanite` | warn | something Nanite cannot draw, on a mesh with `[mesh] nanite` |
+| `gltf_validator` | fail | errors from Khronos' glTF validator, with `[mesh] gltf_validator` |
 | `broken_vertices` | fail | a corner that is not a number (NaN or infinity) |
 | `unweighted` | fail | vertices of a skinned mesh that no bone moves: they stay behind |
 | `stray_vertices` | warn | a vertex very far from the rest: the bounds stretch out to it |

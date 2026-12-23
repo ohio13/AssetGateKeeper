@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Optional, Sequence
 from urllib.parse import unquote
 
-from agk_gate import texture_checks
-from agk_gate.materials import base_colour_finding, material_findings, used_by_gltf
+from agk_gate import engine_settings, texture_checks
+from agk_gate.materials import (
+    base_colour_finding, material_findings, materials_of, used_by_gltf,
+)
 from agk_gate.mesh_health import health_findings
 from agk_gate.common import (
     engine_module, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, MESH_SUFFIXES,
@@ -159,6 +161,33 @@ def resolve_references(path: Path) -> list[tuple[str, Path]]:
         normalised = written.replace("\\", "/")
         resolved.append((written, (base / normalised)))
     return resolved
+
+
+def _nanite_applies(path: Path) -> bool:
+    """A static mesh: a skinned one keeps the ordinary budget (Unreal can draw
+    skinned Nanite meshes since 5.5, but a project turns that on mesh by mesh)."""
+    try:
+        return max_bone_influences(path) == 0
+    except AssetError:
+        return True
+
+
+def _nanite_problems(path: Path) -> list[str]:
+    """What the file asks for that Nanite does not draw (Epic's Nanite page)."""
+    if path.suffix.lower() not in GLTF_SUFFIXES:
+        return []                # an FBX does not say how its materials blend
+    found = []
+    clear = [material.name for material in materials_of(path)
+             if material.alpha == "blend" or material.see_through]
+    if clear:
+        found.append(f"Nanite does not draw see-through materials ({_name_list(clear)}): put the glass in a "
+                     "mesh of its own without Nanite")
+    document = read_gltf_document(path)
+    if any(primitive.get("targets") for mesh in document.get("meshes") or []
+           for primitive in mesh.get("primitives") or []):
+        found.append("Nanite does not draw morph targets: they are dropped, or this mesh must do without "
+                     "Nanite")
+    return found
 
 
 def download_bytes(path: Path) -> tuple[int, int]:
@@ -999,7 +1028,9 @@ class Gatekeeper:
                 for field in limits:
                     rule = TARGET_FIELDS[field]
                     levels[rule] = dict(target.budget.severity).get(rule, budget.severity_of(rule))
+                # Nanite only where it runs: a phone draws every triangle.
                 self.budget = replace(budget, severity=tuple(sorted(levels.items())),
+                                      nanite=budget.nanite and target.nanite, gltf_validator=False,
                                       check_references=False, pbr_check=False, **limits)
                 seen = self._inspect(path)
                 hits = [(item, True) for item in seen.problems] + [(item, False) for item in seen.warnings]
@@ -1147,12 +1178,17 @@ class Gatekeeper:
             # truncated write, an empty collection or a broken DCC round-trip.
             problems.append("mesh contains no triangles (empty or corrupt export)")
         else:
-            limit = self.budget.max_triangles
+            nanite = self.budget.nanite and _nanite_applies(path)
+            limit = self.budget.nanite_max_triangles if nanite else self.budget.max_triangles
             if triangles > limit:
                 problems.append(Finding.of(
                     "triangles",
-                    f"{triangles:,} triangles exceeds the {limit:,} budget (+{triangles - limit:,})"
-                ))
+                    f"{triangles:,} triangles exceeds the {limit:,} {'Nanite ' if nanite else ''}budget "
+                    f"(+{triangles - limit:,})" + (": Nanite draws it, but it costs disk space, download "
+                                                   "and build time" if nanite else "")))
+            if nanite:
+                metrics[0] += " (Nanite)"
+                problems.extend(Finding.of("nanite", text) for text in _nanite_problems(path))
 
         try:
             slots = count_material_slots(path)
@@ -1241,6 +1277,13 @@ class Gatekeeper:
                                 in health_findings(path, self.budget.severity_of))
             except Exception as exc:          # a health read must never break the verdict
                 warnings.append(f"mesh health not checked ({_describe_unexpected(exc)})")
+
+        problems.extend(Finding.of("import_settings", text) for text in engine_settings.mesh_findings(path))
+        if self.budget.gltf_validator and path.suffix.lower() in GLTF_SUFFIXES \
+                and self.budget.severity_of("gltf_validator") != "off":
+            errors, cautions, unread = engine_settings.gltf_validator_findings(path)
+            problems.extend(Finding.of("gltf_validator", text) for text in errors)
+            warnings.extend(cautions + ([unread] if unread else []))
 
         # Its textures, by the slot the material uses them in: packed images, and
         # files whose name does not say what they are.
@@ -1528,6 +1571,8 @@ class Gatekeeper:
             moving = texture_checks.animation_warning(path)
             if moving:
                 problems.append(Finding.of("animated_images", moving))
+            problems.extend(Finding.of("import_settings", text) for text
+                            in engine_settings.texture_findings(path, width, height))
             # What the pixels say (17 Nov 2026): normal maps and packed masks.
             problems.extend(self._pixel_findings(path))
 
@@ -1544,7 +1589,7 @@ class Gatekeeper:
             found.extend(Finding.of("normal_maps", text) for text in texture_checks.normal_findings(
                 # A glTF's own rule, not the engine's, says which way its green
                 # points; the model's check judges that (materials.py).
-                path, "" if used_by_gltf(path) else texture_checks.expected_convention(budget)))
+                path, "" if used_by_gltf(path) else self._green_wanted(path)))
         if budget.severity_of("packed_masks") != "off":
             layout = texture_checks.packed_layout(path)
             if layout:
@@ -1554,6 +1599,14 @@ class Gatekeeper:
             if note:                       # a name, not the pixels: never a failure
                 found.append(Finding.of("engine_map", note))
         return found
+
+    def _green_wanted(self, path: Path) -> str:
+        """The green this file should have: the engine's, turned over when its import
+        settings (Unity's Flip Green Channel, Godot's Invert Y) turn it over."""
+        wanted = texture_checks.expected_convention(self.budget)
+        if wanted and engine_settings.green_is_flipped(path):
+            return "directx" if wanted == "opengl" else "opengl"
+        return wanted
 
     def _is_pbr(self, path: Path) -> bool:
         if path.suffix.lower() in HEADER_ONLY_TEXTURES:

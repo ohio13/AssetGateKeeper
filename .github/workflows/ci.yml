@@ -120,6 +120,14 @@ jobs:
       - name: Material textures suite
         run: python tests/test_materials.py
 
+      # Unity .meta, Godot .import, Nanite; Khronos' validator where Node has it.
+      - name: Khronos glTF validator (optional)
+        continue-on-error: true
+        run: npm install -g gltf-validator
+
+      - name: Engine settings suite
+        run: python tests/test_engine_settings.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 

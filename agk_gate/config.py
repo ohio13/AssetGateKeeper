@@ -47,6 +47,8 @@ RULE_SEVERITY: dict[str, str] = {
     "normal_maps": "warn", "packed_masks": "warn", "animated_images": "warn",
     # what the materials say (agk_gate/materials.py)
     "texture_slots": "warn", "transparency": "warn",
+    # what the engine will do with the file (agk_gate/engine_settings.py)
+    "import_settings": "warn", "nanite": "warn", "gltf_validator": "fail",
     # mesh health (agk_gate/mesh_health.py)
     **HEALTH_RULES,
 }
@@ -89,6 +91,10 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("normal_maps", "Normal maps"), ("packed_masks", "Packed masks"),
         ("texture_slots", "A texture in the wrong slot of its material"),
         ("transparency", "Blended although nothing is see-through"))),
+    ("Engines", (
+        ("import_settings", "Unity or Godot will import it wrongly"),
+        ("nanite", "Something Nanite cannot draw"),
+        ("gltf_validator", "Errors from Khronos' glTF validator"))),
 )
 
 
@@ -140,6 +146,14 @@ class Budget:
     # texture_suffixes / mesh_name_prefixes rules above.
     naming_conventions: tuple = ()
     degenerate_epsilon: float = 0.0       # optional extra: any area at or below this (units^2)
+
+    # Unreal's Nanite ([mesh] nanite = true, usually for one category): the triangle
+    # budget of a static mesh is nanite_max_triangles, because Nanite draws only
+    # the detail a pixel shows; what it costs is disk, download and build time.
+    nanite: bool = False
+    nanite_max_triangles: int = 1_000_000
+    # Run Khronos' own validator on every .gltf and .glb ([mesh] gltf_validator).
+    gltf_validator: bool = False
 
     # The file with every texture and buffer it needs, as a browser downloads it
     # ([mesh] max_download_mb). 0 = not checked.
@@ -448,6 +462,7 @@ class Budget:
                                "check_references", "allow_outside_references",
                                "audit_transforms", "require_indexed",
                                "pivot_tolerance", "transform_epsilon", "max_mb", "max_download_mb",
+                               "nanite", "nanite_max_triangles", "gltf_validator",
                                "texel_density", "texel_texture", "lightmap_uv",
                                "depth_index_buffer", "size", "units", "size_check"), "[mesh]")
         _reject_unknown(texture, ("max_edge", "power_of_two", "naming", "suffixes",
@@ -462,6 +477,9 @@ class Budget:
         max_material_slots = _read_int(mesh, "max_material_slots", "[mesh]", minimum=0)
         max_bone_influences = _read_int(mesh, "max_bone_influences", "[mesh]", minimum=0)
         max_uv_channels = _read_int(mesh, "max_uv_channels", "[mesh]", minimum=1)
+        nanite = _read_bool(mesh, "nanite", "[mesh]")
+        nanite_max_triangles = _read_int(mesh, "nanite_max_triangles", "[mesh]", minimum=1)
+        gltf_validator = _read_bool(mesh, "gltf_validator", "[mesh]")
         allow_degenerate = _read_bool(mesh, "allow_degenerate", "[mesh]")
         degenerate_epsilon = _read_float(mesh, "degenerate_epsilon", "[mesh]")
         degenerate_ratio = _read_float(mesh, "degenerate_ratio", "[mesh]")
@@ -517,6 +535,10 @@ class Budget:
                 defaults.max_bone_influences if max_bone_influences is None else max_bone_influences
             ),
             max_uv_channels=defaults.max_uv_channels if max_uv_channels is None else max_uv_channels,
+            nanite=defaults.nanite if nanite is None else nanite,
+            nanite_max_triangles=(defaults.nanite_max_triangles if nanite_max_triangles is None
+                                  else nanite_max_triangles),
+            gltf_validator=defaults.gltf_validator if gltf_validator is None else gltf_validator,
             allow_degenerate=defaults.allow_degenerate if allow_degenerate is None else allow_degenerate,
             degenerate_ratio=(
                 defaults.degenerate_ratio if degenerate_ratio is None else degenerate_ratio),
@@ -1002,6 +1024,8 @@ def _read_str(table: dict, key: str, where: str) -> Optional[str]:
 # auditing rules off per platform.
 PLATFORM_KEYS = ("max_triangles", "max_material_slots", "max_texture_edge",
                  "max_bone_influences", "max_uv_channels", "max_download_mb",
+                 # [tags.environment] nanite = true: which kinds of mesh use it.
+                 "nanite", "nanite_max_triangles",
                  # [tags.door] size = [1.8, 3.0]: how big a thing of this kind is.
                  "size")
 
@@ -1078,11 +1102,13 @@ def apply_platform(document: dict, platform: str) -> dict:
 def _preset(label: str, notes: str, *, character: int, prop: int, texture: int,
             slots: int, power_of_two: bool, pbr: bool, uv: int, influences: int,
             naming: bool = False, legacy: bool = False,
-            texture_rules: Optional[dict] = None, download_mb: float = 0.0) -> dict[str, object]:
+            texture_rules: Optional[dict] = None, download_mb: float = 0.0,
+            nanite: bool = False) -> dict[str, object]:
     return {
         "label": label,
         "notes": notes,
         "legacy": legacy,
+        "nanite": nanite,        # does Unreal's Nanite run on it
         "profile": {
             "max_triangles": character,
             "max_material_slots": slots,
@@ -1191,7 +1217,7 @@ PLATFORM_PRESETS: dict[str, dict[str, object]] = {
     "ps5": _preset("PlayStation 5 / Xbox Series X|S",
                    "16 GB shared (10 GB on Series S), fast SSD streaming; for meshes not using Nanite",
                    character=150_000, prop=40_000, texture=4_096, slots=8,
-                   power_of_two=False, pbr=True, uv=4, influences=8),
+                   power_of_two=False, pbr=True, uv=4, influences=8, nanite=True),
     "steamdeck": _preset("Steam Deck", "1280x800, 16 GB shared, 8 RDNA 2 compute units: a small PC",
                          character=70_000, prop=18_000, texture=2_048, slots=6,
                          power_of_two=False, pbr=True, uv=3, influences=8),
@@ -1218,7 +1244,7 @@ PLATFORM_PRESETS: dict[str, dict[str, object]] = {
                          power_of_two=False, pbr=True, uv=3, influences=8, naming=True),
     "pc": _preset("Modern PC", "8 GB+ VRAM, PBR metal/roughness with mip chains",
                    character=120_000, prop=30_000, texture=4_096, slots=8,
-                   power_of_two=False, pbr=True, uv=4, influences=8, naming=True),
+                   power_of_two=False, pbr=True, uv=4, influences=8, naming=True, nanite=True),
     # Legacy names, kept so existing scripts and rules files keep working.
     "vr": _preset("Standalone VR (legacy alias)", "Use quest2 or quest3 instead",
                    character=15_000, prop=3_000, texture=2_048, slots=2,
@@ -1309,6 +1335,7 @@ class Target:
     budget: Budget
     fields: tuple[str, ...]        # the Budget fields its profile sets
     prop_triangles: int = 0        # its number for props, where it has one
+    nanite: bool = False           # Unreal's Nanite runs there
 
 
 #: Budget fields a platform profile can set -> the rule that judges them.
@@ -1339,7 +1366,7 @@ def resolve_targets(document: dict, names: Sequence[str]) -> tuple[Target, ...]:
             written, table = own[name]
             budget = Budget.from_mapping(apply_platform(document, written))
             fields = tuple(field for field in TARGET_FIELDS if field in table)
-            found.append(Target(name, str(written), budget, fields))
+            found.append(Target(name, str(written), budget, fields, nanite=budget.nanite))
         elif name in PLATFORM_PRESETS:
             entry = PLATFORM_PRESETS[name]
             fragment = entry["document"]
@@ -1354,7 +1381,7 @@ def resolve_targets(document: dict, names: Sequence[str]) -> tuple[Target, ...]:
             if budget.max_download_mb:
                 fields += ("max_download_mb",)
             found.append(Target(name, str(entry["label"]), budget, fields,
-                                int(fragment["tags"]["prop"]["max_triangles"])))
+                                int(fragment["tags"]["prop"]["max_triangles"]), bool(entry["nanite"])))
         else:
             close = difflib.get_close_matches(name, [*own, *preset_names(include_legacy=False)], n=1)
             raise ConfigError(f"unknown target '{name}'" + (f"; did you mean {close[0]}?" if close else "")
