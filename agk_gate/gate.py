@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 from urllib.parse import unquote
 
 from agk_gate import engine_settings, texture_checks
+from agk_gate.animation import animation_findings, is_animation_only, rig_findings
 from agk_gate.materials import (
     base_colour_finding, material_findings, materials_of, used_by_gltf,
 )
@@ -1176,7 +1177,12 @@ class Gatekeeper:
         if triangles == 0:
             # A zero-triangle mesh is never a legitimate export: it means a
             # truncated write, an empty collection or a broken DCC round-trip.
-            problems.append("mesh contains no triangles (empty or corrupt export)")
+            # Clips exported without their mesh (Mixamo's "without skin", most
+            # studios) are the exception: they have bones and no geometry.
+            if is_animation_only(path):
+                metrics[0] = "animation only"
+            else:
+                problems.append("mesh contains no triangles (empty or corrupt export)")
         else:
             nanite = self.budget.nanite and _nanite_applies(path)
             limit = self.budget.nanite_max_triangles if nanite else self.budget.max_triangles
@@ -1248,6 +1254,9 @@ class Gatekeeper:
                 if uv_channels > limit:
                     problems.append(Finding.of(
                         "uv_channels", f"{uv_channels} UV channels exceeds the {limit} channel limit"))
+
+        if path.suffix.lower() in GLTF_SUFFIXES or path.suffix.lower() in FBX_SUFFIXES:
+            self._check_animation(path, problems, warnings, metrics, stats)
 
         # [skeleton] and [lightmap]: off by default, read only when a rule is on.
         if self.budget.skeleton_checked:
@@ -1477,6 +1486,27 @@ class Gatekeeper:
 
         failed, noted = self.budget.sort_findings(problems, warnings)
         return Verdict(path, failed, " / ".join(metrics), tuple(stats), warnings=noted)
+
+    def _check_animation(self, path: Path, problems: list, warnings: list, metrics: list,
+                         stats: list) -> None:
+        """The clips a file holds and the bones it has (agk_gate/animation.py)."""
+        level = self.budget.severity_of
+        try:
+            if any(level(rule) != "off" for rule in ("animation", "animation_limits")):
+                found, clips = animation_findings(path, self.budget)
+                problems.extend(Finding.of(rule, text) for rule, text in found)
+                if clips:
+                    seconds = sum(clip.seconds for clip in clips)
+                    metrics.append(f"{len(clips)} clip{'s' if len(clips) != 1 else ''} {seconds:.1f} s")
+                    stats.append(("clips", len(clips)))
+                elif self.budget.anim_require:
+                    problems.append(Finding.of(
+                        "animation_limits", "no animation in this file, and [animation] require asks for "
+                                            "one: tick Bake Animation in the exporter"))
+            if level("rig") != "off" or self.budget.required_bones:
+                problems.extend(Finding.of(rule, text) for rule, text in rig_findings(path, self.budget))
+        except Exception as exc:              # a clip read must never break the verdict
+            warnings.append(f"animation not checked ({_describe_unexpected(exc)})")
 
     def _check_skeleton(self, path: Path, problems: list, warnings: list, metrics: list,
                         stats: list) -> None:

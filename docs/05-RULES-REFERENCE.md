@@ -146,6 +146,9 @@ flipped_faces = "fail"
 | `references` `outside_references` | fail | a missing file; one outside the project |
 | `transforms` | fail | scale or rotation left on the object (when `audit_transforms` is on) |
 | `lod` `collision` `skeleton` `lightmap` | fail | the rules of those tables |
+| `animation` | warn | a clip in which nothing moves, an empty take beside the real one, two clips of one name, keys that are not numbers, a clip named a loop that does not close |
+| `animation_limits` | fail | the limits of the `[animation]` table |
+| `rig` | warn | two bones of one name, or a bone scaled to nothing |
 | `degenerate` | fail | triangles with no area (`[mesh] degenerate` says the same) |
 | `normal_maps` `packed_masks` `animated_images` | warn | what a texture's pixels say (`normal_check` and `mask_check` say the same) |
 | `texture_slots` | warn | an image whose name says one kind of map in a slot of the material that needs another (`Rock_Normal` as base colour) |
@@ -616,6 +619,8 @@ max_bones_per_section = 75
 | `max_bones_per_section` | int | 0 (off) | bones with weight on the triangles of one material |
 | `single_root` | bool | false | the skeleton must have exactly one root bone |
 | `max_depth` | int | 0 (off) | bones in the longest chain from a root to a tip |
+| `template` | string | none | the bones a rig must have: `"ue5"` or `"ue4"` (Unreal's mannequins) or `"mixamo"`. A rig that misses one cannot play that skeleton's animations |
+| `required_bones` | list | [] | bones of your own that a rig must have, beside the template's. Case, namespaces and Mixamo's `mixamorig:` do not matter |
 
 What counts as a bone:
 
@@ -655,6 +660,38 @@ Why each rule exists:
 `max_bones_per_section` for a skinned mesh whenever a `[skeleton]` rule is on.
 An OBJ has no skin. A meshopt- or Draco-compressed glTF whose weights cannot be
 decoded gets a warning that the per-section count was skipped.
+
+## [animation]
+
+The clips of an FBX, glTF or GLB. The result says how many a file holds and how long
+they are. Four faults get a note without this table: a clip in which nothing moves (a
+T-pose or a single frame is fine), an empty take beside the real one (Mixamo's
+`Take 001`), two clips of one name, and a clip with `loop` in its name whose last pose
+is more than 5 degrees from its first. The limits below are off until written.
+
+```toml
+[animation]
+max_seconds = 20
+min_seconds = 0.2
+fps = 30                       # the rate this project animates at
+max_clips = 1                  # one animation a file
+name_prefixes = ["A_", "AS_"]
+
+[tags.animations.animation]    # one folder can ask for more
+require = true
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `max_seconds` `min_seconds` | float | 0 (off) | the longest and shortest a clip may be |
+| `fps` | float | 0 (off) | keys a second. Keys thinned out to every second or third frame still fit; 24 in a 30 project does not |
+| `max_clips` | int | 0 (off) | clips in one file |
+| `name_prefixes` | list | [] | how a clip's name must start (`Armature|A_Walk` is read as `A_Walk`) |
+| `require` | bool | false | the file must hold a clip that moves something |
+
+A file with clips and no mesh (an animation exported without its character) passes as
+**animation only**; it used to fail as an empty export. Clips in a meshopt-compressed
+glTF are listed with their length and not judged.
 
 ## [lightmap]
 

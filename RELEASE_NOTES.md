@@ -1,5 +1,13 @@
 # Unreleased (on `main`)
 
+* **Animation and rigs (23 Dec).** The gate reads the clips of FBX and glTF files and
+  notes a clip in which nothing moves, an empty take beside the real one, two clips
+  of one name, and a loop that does not close. A new `[animation]` table limits
+  length, keys a second, clips a file and names. `[skeleton] template = "ue5"` (or
+  `ue4`, `mixamo`) and `required_bones` say which bones a rig must have; two bones of
+  one name and a bone scaled to nothing get a note. **Changed:** a file with clips and
+  no mesh passes as "animation only"; it used to fail as empty.
+
 * **What the engine will do with a file (23 Dec).** The gate reads Unity's `.meta`
   and Godot's `.import` beside each file and notes settings that spoil a good
   texture: a normal map imported as colour, a mask read as sRGB, Read/Write left on,

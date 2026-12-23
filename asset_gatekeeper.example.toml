@@ -63,6 +63,13 @@ degenerate_epsilon = 0.0
 # Khronos' own validator on every glTF (npm install -g gltf-validator).
 # gltf_validator = false
 
+# Animation clips (docs/05-RULES-REFERENCE.md). Off until written; faults such as a
+# clip in which nothing moves are noted anyway.
+# [animation]
+# max_seconds = 20
+# fps = 30
+# name_prefixes = ["A_", "AS_"]
+
 [texture]
 # Longest edge in pixels (width or height, whichever is larger).
 max_edge = 2048

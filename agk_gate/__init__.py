@@ -6,6 +6,7 @@ parts define, as the single file did. The parts, in import order:
 * ``common``  - imports, optional dependencies, shared constants, the engine/ loader
 * ``mesh_health`` - broken and suspicious geometry: corrupt points, skin with no
   weights, flipped faces, bad normals, missing UVs, duplicates, holes
+* ``animation`` - clips and bones: length, rate, loops, what moves, required bones
 * ``config``  - Budget, rules.toml, platform presets, tags, exceptions
 * ``readers`` - glTF, OBJ, textures, the FBX parser, skin weights, UV sets,
   skeleton and lightmap facts
