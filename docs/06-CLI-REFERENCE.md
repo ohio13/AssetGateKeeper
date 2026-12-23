@@ -145,7 +145,7 @@ Reported as: `tag 'charcter' is not a known tag; closest match is 'character'`.
 | `--report junit:FILE` / `sarif:FILE` / `github:FILE` | with `--once` or one file, also write a JUnit, SARIF or GitHub-annotation report for CI (repeatable; see [10](10-CI-AND-VERSION-CONTROL.md#reports-your-ci-server-shows-per-asset)) |
 | `--cache FILE` · `--no-cache` | with `--once`: where the verdict cache lives (outside the folder; default in the user's cache directory), or no cache at all |
 | `--exception-path PATH` | with one file: the path `[[exceptions]]` match it as, relative to the rules file's folder (for a copy kept somewhere else) |
-| `--jobs N` | with `--once`: check N files at a time in separate processes (`0` = one per CPU; healing always runs one at a time) |
+| `--jobs N` | with `--once`: check N files at a time in separate processes (`0` = one per CPU, `1` = one at a time; without it, a folder of 60 files or more uses up to 8 processors, as many as fit in free memory; healing always runs one at a time) |
 | `--no-color` | plain text (CI logs, redirected output) |
 | `-v` | verbose |
 | `--init [--yes]` | write a commented starter `rules.toml` |
@@ -159,16 +159,19 @@ Reported as: `tag 'charcter' is not a known tag; closest match is 'character'`.
 ### The JSON shape
 
 ```json
-{"file": "C:\\Proj\\assets\\env\\cliff.obj", "name": "cliff.obj", "passed": false, "status": "FAILED", "metric": "72,500 tris / 4 mat", "problems": ["72,500 triangles exceeds the 50,000 budget (+22,500)", "4 material slots exceeds the 3 slot budget (draw calls)"], "modifications": [], "warnings": [], "stats": {"triangles": 72500, "material_slots": 4, "degenerate_triangles": 0}}
+{"file": "C:\\Proj\\assets\\env\\cliff.obj", "name": "cliff.obj", "passed": false, "status": "FAILED", "metric": "72,500 tris / 4 mat", "problems": ["72,500 triangles exceeds the 50,000 budget (+22,500)", "4 material slots exceeds the 3 slot budget (draw calls)"], "modifications": [], "warnings": [], "stats": {"triangles": 72500, "material_slots": 4, "degenerate_triangles": 0}, "problem_rules": ["triangles", "material_slots"], "warning_rules": []}
 ```
 
 One JSON object per asset, one per line (JSON Lines, not one array), stable
 keys: `file` (the full path), `name`, `passed`, `status`, `metric`, `problems`,
 `modifications` (what a heal changed), `warnings` (notes that never fail the
-asset) and `stats` (the numbers behind the metric). `status` is `PASSED`, `FAILED`, `HEALED` or
+asset) `stats` (the numbers behind the metric), and `problem_rules` and `warning_rules`
+(the rule behind each problem and each warning, in the same order, by the name
+`[severity]` uses; `""` for none). `status` is `PASSED`, `FAILED`, `HEALED` or
 `ERROR`; `problems` is empty for a pass. A `--once` run over a folder or
 [several files](#several-files-in-one-run) ends with one more line (one file
-alone has none), `{"summary": {"total", "passed", "failed", "skipped", "totals_failed"}}`, where
+alone has none), `{"summary": {"total", "passed", "failed", "failed_by_rule", "noted_by_rule", "skipped",
+"totals_failed"}}`, where the two `_by_rule` maps count the assets each rule failed or noted,
 `totals_failed` lists each `[[totals]]` budget over its limit (`{"total": "Props/*",
 "problems": [...], "metric", "stats"}`; it fails the run without being an asset, so
 `failed` does not count it) and `skipped`
@@ -269,7 +272,7 @@ the extra checks take several answers (`1,3` or `unreal, unity`):
 | Kinds of asset (`assets`) | `characters` `props` `environment` `ui` | two or more kinds of mesh: `[tags.characters]`, `[tags.props]`, `[tags.environment]` (a tag is a folder name). With several platforms they are written as comments, because a tag's budget wins over `--platform`. `ui` lets textures named `UI_...` skip the map suffix |
 | Style (`style`) | `realistic` `stylised` `lowpoly` | the albedo brightness check (`pbr`) is on for realistic art only |
 | Extra checks (`checks`) | `lod` `collision` `skeleton` `lightmap` `none` (default) | `[lod] min_levels = 3` (2 for a retro-only project), `max_ratio = 0.6`; `[collision] require = true` (as a comment unless Unreal is one of the engines); `[skeleton] single_root = true` with Unreal and `max_bones_per_section = 75` for mobile and VR, with a `[platforms.<name>.skeleton]` block per platform; `[lightmap] require = true`, `uv_channel = 1`, `max_overlap = 0` |
-| Broken geometry (`broken_geometry`) | `block` `warn` | `[mesh] degenerate` |
+| Broken geometry (`broken_geometry`) | `auto` `block` `warn` | `[mesh] degenerate` |
 
 The numbers come from the shipped tables, not from the wizard: every platform
 is the `--preset` target of the same name (`pc`, `midrange`, `switch`,

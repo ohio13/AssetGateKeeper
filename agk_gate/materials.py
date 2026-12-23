@@ -40,7 +40,9 @@ from typing import Optional
 from urllib.parse import unquote
 
 from agk_gate import texture_checks
-from agk_gate.common import GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, np
+from agk_gate.common import (
+    beside, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, mtl_file_name, mtl_libraries, np,
+)
 
 try:
     from PIL import Image
@@ -71,6 +73,7 @@ class Material:
     see_through: bool = False                  # glass and the like: blended for a reason
     green: str = ""                            # the green its meshes' tangents need ("opengl" | "directx")
     slots: dict = field(default_factory=dict)  # role -> Picture
+    number: int = -1                           # its place in a glTF's list
 
 
 @dataclass
@@ -149,23 +152,27 @@ def materials_of(path: Path) -> list[Material]:
 @lru_cache(maxsize=64)
 def _gltf_images_near(folder: str, stamp: tuple) -> frozenset:
     """Files the .gltf files of one folder use as textures (resolved paths)."""
-    from agk_gate.readers import read_gltf_document
+    from agk_gate.readers import gltf_document
     used = set()
     for name, _modified in stamp:
         path = Path(folder) / name
         try:
-            images = read_gltf_document(path).get("images") or []
+            images = gltf_document(path).get("images") or []
         except Exception:                      # judged, and failed, on its own
             continue
         for image in images:
             uri = image.get("uri") if isinstance(image, dict) else None
             if isinstance(uri, str) and not uri.startswith("data:") and "://" not in uri:
-                used.add(str((path.parent / unquote(uri.split("?")[0])).resolve()))
+                used.add(str(beside(path, unquote(uri.split("?")[0])).resolve()))
     return frozenset(used)
 
 
 def used_by_gltf(texture: Path) -> bool:
-    """Does a .gltf beside this texture, or one folder up, use it?"""
+    """Does a .gltf beside this texture, or one folder up, use it?
+
+    Its materials say more than the file's name: red in an ``_ORM`` is occlusion only
+    if a material reads it as that, a base colour may be tinted, and green is the
+    format's own. So the pixels are judged with the model, and not twice."""
     texture = Path(texture).resolve()
     for folder in (texture.parent, texture.parent.parent):
         try:
@@ -178,8 +185,8 @@ def used_by_gltf(texture: Path) -> bool:
 
 
 def _gltf_materials(path: Path) -> list[Material]:
-    from agk_gate.readers import _gltf_render_meshes, _glb_binary_chunk, read_gltf_document
-    document = read_gltf_document(path)
+    from agk_gate.readers import _gltf_render_meshes, _glb_binary_chunk, gltf_document
+    document = gltf_document(path)
     listed = document.get("materials") or []
     render = _gltf_render_meshes(document)
     used: dict = {}
@@ -220,7 +227,7 @@ def _gltf_materials(path: Path) -> list[Material]:
             except (ValueError, IndexError):
                 found = None
         elif isinstance(uri, str) and "://" not in uri:
-            target = path.parent / unquote(uri.split("?")[0])
+            target = beside(path, unquote(uri.split("?")[0]))
             found = Picture(target.name, path=target) if target.is_file() else None
         elif isinstance(image.get("bufferView"), int) and image["bufferView"] < len(views) \
                 and path.suffix.lower() == ".glb":
@@ -239,7 +246,8 @@ def _gltf_materials(path: Path) -> list[Material]:
         pbr = entry.get("pbrMetallicRoughness") or {}
         extensions = entry.get("extensions") or {}
         glows = "KHR_materials_unlit" in extensions or bool(entry.get("emissiveTexture")) \
-            or any(float(value or 0) > 0 for value in entry.get("emissiveFactor") or ())
+            or any(float(value or 0) > 0 for value in entry.get("emissiveFactor") or ()) \
+            or "KHR_materials_sheen" in extensions     # velvet: a black cloth lit by its sheen
         material = Material(
             str(entry.get("name") or f"material {number + 1}"),
             factor=tuple(float(value) for value in (pbr.get("baseColorFactor") or (1, 1, 1, 1)))[:4],
@@ -266,6 +274,7 @@ def _gltf_materials(path: Path) -> list[Material]:
             info = entry.get("normalTexture") or {}
             material.green = "opengl" if number not in tangents else _tangent_green(
                 path, document, tangents[number], f"TEXCOORD_{int(info.get('texCoord', 0) or 0)}")
+        material.number = number
         result.append(material)
     return result
 
@@ -375,10 +384,10 @@ _MTL_SLOTS = {"map_kd": "base_colour", "norm": "normal", "map_pr": "roughness", 
 def _obj_materials(path: Path) -> list[Material]:
     found: list[Material] = []
     with open(path, encoding="utf-8", errors="replace") as handle:
-        libraries = [line.split(None, 1)[1].strip().strip('"') for line in handle
-                     if line[:7].lower() == "mtllib " and len(line.split(None, 1)) == 2]
+        libraries = [name for line in handle if line[:7].lower() == "mtllib "
+                     for name in mtl_libraries(path.parent, line[7:])]
     for library in libraries:
-        target = path.parent / library
+        target = beside(path, library)
         if not target.is_file():
             continue
         for line in target.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -391,19 +400,10 @@ def _obj_materials(path: Path) -> list[Material]:
             elif word in ("ke",) and found:
                 found[-1].glows = any(value not in ("0", "0.0", "0.000000") for value in parts[1].split())
             elif word in _MTL_SLOTS and found:
-                image = _mtl_target(target.parent, parts[1])
-                if image is not None:
+                image = beside(target, mtl_file_name(parts[1]) or ".")
+                if image.is_file():
                     found[-1].slots.setdefault(_MTL_SLOTS[word], Picture(image.name, path=image))
     return found
-
-
-def _mtl_target(folder: Path, written: str) -> Optional[Path]:
-    """The file of a map line: a name with spaces, or the last word after options."""
-    written = written.strip().strip('"').replace("\\", "/")
-    for name in (written, written.split()[-1] if written.split() else ""):
-        if name and (folder / name).is_file():
-            return folder / name
-    return None
 
 
 # - judging them - #
@@ -413,7 +413,8 @@ def _readable(picture: Picture) -> bool:
 
 
 def _named_as(picture: Picture, role: str, budget) -> bool:
-    """Is this file judged as ``role`` already, by its own name, when it is checked?"""
+    """Is this file judged as ``role`` already, by its own name, when it is checked?
+    (Not when a glTF uses it: see used_by_gltf.)"""
     if picture.path is None:
         return False
     if role == "normal":
@@ -483,9 +484,10 @@ def material_findings(path: Path, budget) -> list[tuple[str, str]]:
                 sentences = [line for line in sentences if line.startswith("green reads")]
             say("normal_maps", picture, "normal", material, sentences)
         if "packed_masks" in rules:
-            _judge_masks(material, budget, once, say)
+            _judge_masks(material, budget, once, say, is_gltf)
         picture = slots.get("base_colour")
-        if picture is not None and "base_colour" in rules and not _named_as(picture, "base_colour", budget) \
+        if picture is not None and "base_colour" in rules \
+                and (is_gltf or not _named_as(picture, "base_colour", budget)) \
                 and once(picture, ("base_colour", material.factor, material.alpha)):
             sentence = base_colour_finding(picture.source, budget, material)
             say("base_colour", picture, "base_colour", material, [sentence] if sentence else [])
@@ -506,21 +508,29 @@ def material_findings(path: Path, budget) -> list[tuple[str, str]]:
     return found
 
 
-def _judge_masks(material: Material, budget, once, say) -> None:
+def _judge_masks(material: Material, budget, once, say, gltf: bool = False) -> None:
     packed = material.slots.get("metal_rough")
     occlusion = material.slots.get("occlusion")
     shared = packed is not None and occlusion is not None and packed.key == occlusion.key
-    if packed is not None and not _named_as(packed, "metal_rough", budget):
+    if packed is not None and (gltf or not _named_as(packed, "metal_rough", budget)):
         # A factor of 0 switches a channel off, whatever the image holds.
         layout = ("occlusion" if shared else "", "roughness" if material.roughness else "",
                   "metallic" if material.metallic else "")
         if any(layout) and once(packed, layout):
             say("packed_masks", packed, "metal_rough", material,
                 texture_checks.mask_findings(packed.source, layout))
-    if occlusion is not None and not shared and not _named_as(occlusion, "occlusion", budget) \
+    if occlusion is not None and not shared and (gltf or not _named_as(occlusion, "occlusion", budget)) \
             and once(occlusion, "occlusion"):
         say("packed_masks", occlusion, "occlusion", material,
             texture_checks.mask_findings(occlusion.source, ("occlusion", "", "")))
+
+
+def _clearest(source) -> int:
+    """The lowest alpha in an image (255 = nothing in it is see-through)."""
+    with texture_checks.image_of(source) as image:
+        if "A" in image.getbands() or "transparency" in image.info:
+            return int(image.convert("RGBA").getchannel("A").getextrema()[0])
+    return 255
 
 
 def _needless_blend(material: Material) -> str:
@@ -533,11 +543,9 @@ def _needless_blend(material: Material) -> str:
         if not _readable(picture):
             return ""
         try:
-            with Image.open(texture_checks.opened(picture.source)) as image:
-                if "A" in image.getbands() or "transparency" in image.info:
-                    low = image.convert("RGBA").getchannel("A").getextrema()[0]
-                    if low < 250:
-                        return ""
+            if texture_checks.remembered(picture.source, ("clearest",),
+                                         lambda: _clearest(picture.source)) < 250:
+                return ""
         except Exception:                     # unreadable: said by the reference checks
             return ""
     return (f"'{material.name}' is set to blend (alphaMode BLEND) but nothing in it is see-through: it is "
@@ -558,12 +566,17 @@ def base_colour_finding(source, budget, material: Optional[Material] = None) -> 
     """
     if Image is None or np is None:            # pragma: no cover - Pillow is optional
         return None
-    try:
-        with Image.open(texture_checks.opened(source)) as image:
+    def sample():
+        with texture_checks.image_of(source) as image:
             image.draft("RGB", (256, 256))     # a JPEG is decoded small: same mean, much faster
+            if image.mode in ("RGB", "RGBA", "L"):
+                image.thumbnail((64, 64), Image.BOX)       # smaller first: far fewer pixels to turn
             image = image.convert("RGBA")
             image.thumbnail((64, 64), Image.BOX)
-            pixels = np.asarray(image, dtype=np.float64).reshape(-1, 4) / 255.0
+            return np.asarray(image, dtype=np.uint8).reshape(-1, 4)
+
+    try:
+        pixels = texture_checks.remembered(source, ("colour",), sample) / 255.0
     except Exception:                          # unreadable: the texture check already fails it
         return None
     if material is None or material.alpha != "opaque":
@@ -582,7 +595,8 @@ def base_colour_finding(source, budget, material: Optional[Material] = None) -> 
     weights = np.array([0.2126, 0.7152, 0.0722])
     mean = float((linear @ weights).mean())
     dark_is_fine = material is not None and material.glows
-    bright_is_fine = material is not None and (material.tinted or material.glows or _is_metal(material))
+    bright_is_fine = material is not None and (material.tinted or material.glows or material.see_through
+                                                    or _is_metal(material))   # clear glass is white
     if mean < budget.pbr_floor and not dark_is_fine:
         return (f"base colour reflects {mean:.3f} of the light on average, below the "
                 f"{budget.pbr_floor:.3g} floor: darker than coal, so light barely shows on it")
@@ -607,10 +621,12 @@ def _is_metal(material: Material) -> bool:
     picture = material.slots.get("metal_rough")
     if picture is None:
         return True
-    try:
-        with Image.open(texture_checks.opened(picture.source)) as image:
+    def blue() -> float:
+        with texture_checks.image_of(picture.source) as image:
             image.draft("RGB", (256, 256))
-            blue = np.asarray(image.convert("RGB").resize((32, 32), Image.BOX))[..., 2]
-        return float(blue.mean()) / 255.0 * material.metallic > 0.5
+            return float(np.asarray(image.convert("RGB").resize((32, 32), Image.BOX))[..., 2].mean()) / 255.0
+
+    try:
+        return texture_checks.remembered(picture.source, ("blue",), blue) * material.metallic > 0.5
     except Exception:
         return False

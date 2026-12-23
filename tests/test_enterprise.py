@@ -643,13 +643,16 @@ expect("the report states the budget it used", "1,500" in good_report.budget_sum
        good_report.budget_summary)
 
 over_report = preflight.assess(asset="boss.obj", triangles=4000, materials=4,
-                               degenerate=2,
+                               degenerate=200,
                                textures=[("boss_Albedo.png", 256, 256)],
                                budget=budget)
 expect("an over-budget asset is blocked", not over_report.ok)
 codes = {finding.code for finding in over_report.errors}
 expect("triangle, material, degenerate and texture errors are all raised",
        {"tri_budget", "mat_budget", "degenerate", "tex_size"} <= codes, str(codes))
+few_report = preflight.assess(asset="crate.obj", triangles=1200, materials=1, degenerate=2, budget=budget)
+expect("a few flat triangles are a warning in the panels too, as in the gate",
+       few_report.ok and [f.code for f in few_report.warnings] == ["degenerate"], few_report.findings)
 expect("the message says how far over the budget it is",
        any("+2,500" in f.message for f in over_report.errors))
 expect("non-power-of-two is a warning, not a block",

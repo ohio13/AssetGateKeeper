@@ -206,7 +206,7 @@ max_triangles = 50000        # hard cap per mesh file
 max_material_slots = 3       # draw-call proxy; distinct materials per mesh
 max_bone_influences = 4      # per-vertex weights (mobile/web GPU limit)
 max_uv_channels = 4          # TEXCOORD_n sets
-allow_degenerate = false     # flat or collapsed triangles break Nanite and ray tracing
+degenerate = "auto"          # flat or collapsed triangles: a few are a note, over 1% of a mesh fail
 degenerate_ratio = 1e-06     # flat = area at most this x longest edge squared (shape, not size)
 degenerate_epsilon = 0.0     # optional extra area floor in world units squared (0 = off)
 

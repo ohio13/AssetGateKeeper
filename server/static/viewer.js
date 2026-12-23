@@ -2563,7 +2563,7 @@ function renderRules(data) {
     : `<span class="badge warn"><strong>textures</strong> any size</span>`;
   const degenerate = budget.allow_degenerate
     ? `<span class="badge warn"><strong>degenerate</strong> allowed</span>`
-    : `<span class="badge"><strong>degenerate</strong> blocked</span>`;
+    : `<span class="badge"><strong>degenerate</strong> checked</span>`;
 
   meta.innerHTML = [platform, tagMode, pot, degenerate].join("");
 

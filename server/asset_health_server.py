@@ -5759,7 +5759,8 @@ _SEED: tuple[tuple[str, str, str, str, str, int, int, str, list[str]], ...] = (
      ["5 UV channels exceeds the 4 channel limit"]),
     ("WS-ART-022", "msato", "Windows-11", "broken_glass.obj", "props/broken_glass.obj",
      3_200, 0, "12 tris / 1 mat",
-     ["1 degenerate triangles (zero-area) - Nanite and ray tracing compute garbage from these"]),
+     ["1 degenerate triangle (no area; 8% of the mesh): an importer that drops them leaves cracks, one "
+      "that keeps them shades them wrong; clean up the mesh"]),
     ("WS-ART-031", "kli", "Windows-11", "tokyo_sign.gltf", "env/tokyo_sign.gltf",
      400_000, 0, "120,400 tris / 2 mat",
      ["120,400 triangles exceeds the 50,000 budget (+70,400)"]),

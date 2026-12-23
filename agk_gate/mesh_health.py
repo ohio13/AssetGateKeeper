@@ -119,9 +119,9 @@ def health_parts(path: Path) -> list[Part]:
 def _gltf_parts(path: Path) -> list[Part]:
     from agk_gate.readers import (
         _accessor_numpy, _gltf_draco, _gltf_render_meshes, _gltf_triangles,
-        gltf_undecodable_compression, read_gltf_document,
+        gltf_undecodable_compression, gltf_document,
     )
-    document = read_gltf_document(path)
+    document = gltf_document(path)
     if gltf_undecodable_compression(path):
         return []                       # the gate already says the shape checks are skipped
     render = _gltf_render_meshes(document)
@@ -162,7 +162,10 @@ def _gltf_parts(path: Path) -> list[Part]:
             material = materials[material] if isinstance(material, int) \
                 and 0 <= material < len(materials) else {}
             part.textured, sets = _gltf_texture_sets(material)
-            key = f"TEXCOORD_{min(sets) if sets else 0}"
+            first = min(sets) if sets else 0
+            key = f"TEXCOORD_{first}"
+            if sets and sets[first] is not None:
+                part.extra["uv_transform"] = sets[first]
             if key in attributes:
                 uv = read(key, 2)
                 part.uvs = uv[faces] if uv is not None else None
@@ -195,18 +198,22 @@ def _gltf_parts(path: Path) -> list[Part]:
     return parts
 
 
-def _gltf_texture_sets(material: dict) -> tuple[bool, set]:
-    """(has a texture, the UV sets its textures read)."""
-    sets: set = set()
+def _gltf_texture_sets(material: dict) -> tuple[bool, dict]:
+    """(has a texture, {UV set its textures read: (matrix, offset) they read it
+    through, or None when one reads it as stored})."""
+    from agk_gate.readers import uv_transform
+    sets: dict = {}
 
     def visit(value) -> None:
         if isinstance(value, dict):
             for key, item in value.items():
                 if key.endswith("Texture") and isinstance(item, dict) \
                         and isinstance(item.get("index"), int):
-                    transform = (item.get("extensions") or {}).get("KHR_texture_transform") or {}
-                    chosen = transform.get("texCoord", item.get("texCoord", 0))
-                    sets.add(chosen if isinstance(chosen, int) else 0)
+                    channel, matrix, offset = uv_transform(item)
+                    if "KHR_texture_transform" not in (item.get("extensions") or {}):
+                        sets[channel] = None
+                    else:
+                        sets.setdefault(channel, (matrix, offset))
                 visit(item)
         elif isinstance(value, list):
             for item in value:
@@ -438,6 +445,10 @@ def _judge_uvs(part: Part, keep, add) -> None:
         add("collapsed_uvs", part.name, 1)
         return
     far = float(np.abs(uv).max())
+    if far > FAR_UV and "uv_transform" in part.extra:
+        # Quantised UVs are stored as 0-4095 or 0-65535 and scaled back by the material.
+        matrix, offset = part.extra["uv_transform"]
+        far = min(far, float(np.abs(uv.reshape(-1, 2) @ matrix.T + offset).max()))
     if far > FAR_UV:
         add("far_uvs", part.name, int(far))
 

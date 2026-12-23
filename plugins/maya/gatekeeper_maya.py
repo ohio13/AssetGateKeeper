@@ -266,8 +266,13 @@ def check_node(transform: str, budget, notes: Optional[list] = None) -> list[str
     if not budget.allow_degenerate:
         degenerate = degenerate_face_count(transform, budget.degenerate_epsilon)
         if degenerate:
-            judge("degenerate", f"{degenerate:,} degenerate faces (zero area) - Nanite and ray "
-                                f"tracing compute garbage from these")
+            look = getattr(budget, "degenerate_finding", None)       # not in an older gate
+            level, message = look(degenerate, triangles) if callable(look) else (
+                "fail", f"{degenerate:,} degenerate faces (zero area)")
+            if level == "fail":
+                problems.append(message)
+            elif message and notes is not None:
+                notes.append(message)
     return problems
 
 

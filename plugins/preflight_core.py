@@ -249,11 +249,13 @@ def assess(asset: str = "untitled", triangles: Optional[int] = None,
                        f"(each slot is a draw call); merge or atlas")
 
     if degenerate:
-        allowed = bool(getattr(budget, "allow_degenerate", False))
-        if not allowed:
-            report.judge(budget, "degenerate", "degenerate",
-                       f"{degenerate} zero-area face(s): Nanite and ray tracing "
-                       "compute garbage from these")
+        look = getattr(budget, "degenerate_finding", None)
+        if callable(look):
+            level, message = look(int(degenerate), int(triangles or 0))
+            if message:
+                report.add("error" if level == "fail" else "warning", "degenerate", message)
+        elif not getattr(budget, "allow_degenerate", False):          # an older gate
+            report.judge(budget, "degenerate", "degenerate", f"{degenerate} zero-area face(s)")
 
     # Mesh names: the gate's optional [mesh] name_prefixes rule, one rule for
     # every DCC (3ds Max used to skip it while Maya invented its own).

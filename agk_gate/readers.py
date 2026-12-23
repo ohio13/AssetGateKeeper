@@ -21,9 +21,10 @@ from typing import Optional, Sequence
 from urllib.parse import unquote
 
 from agk_gate.common import (
-    GLB_JSON_CHUNK, GLB_MAGIC, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG,
-    NORMAL_CONVENTION_TAGS, NORMAL_WORDS, np, TEXTURE_FORMATS, trimesh,
+    beside, GLB_JSON_CHUNK, GLB_MAGIC, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG,
+    network_host, NORMAL_CONVENTION_TAGS, NORMAL_WORDS, np, TEXTURE_FORMATS, trimesh,
 )
+from agk_gate import texture_checks
 from agk_gate.usd import USD_SUFFIXES, UsdUnavailable, read_usd
 from agk_gate.config import (
     AssetError, LIGHTMAP_UV_TOLERANCE,
@@ -129,16 +130,38 @@ def obj_colour_source(path: Path) -> str:
 MSVC_NAN = re.compile(rb"-?\d\.#(?:QNAN|SNAN|IND|INF)\d*")
 
 
-def load_trimesh_scene(source, **kwargs) -> object:
+class _SideFiles(trimesh.resolvers.FilePathResolver if trimesh is not None else object):
+    """How trimesh opens the files beside a model: never one on another computer
+    (see common.beside), and one in a folder above it only with ``outside``. Two
+    folders that share a .bin are an ordinary project, and the gate only measures;
+    the Workstation puts what it reads in a preview, so there it stays refused."""
+
+    def __init__(self, source: str, outside: bool = False) -> None:
+        super().__init__(source)
+        self.outside = outside
+
+    def get(self, name: str):
+        host = network_host(name)
+        if host and host != network_host(self.parent):
+            raise FileNotFoundError(name)
+        if self.outside:
+            target = Path(self.parent) / name.strip().replace("\\", "/")
+            if target.is_file():
+                return target.read_bytes()
+        return super().get(name)
+
+
+def load_trimesh_scene(source, outside: bool = False, **kwargs) -> object:
     """trimesh's scene loader, without the call trimesh marks as a compatibility
     wrapper: ``trimesh.load(force='scene')`` (9 Nov 2026 audit, B7). An .obj path
     with MSVC-style NaNs in it is read with them as 0 (MSVC_NAN), its .mtl and
     textures still found beside it."""
+    if isinstance(source, (str, Path)):
+        kwargs.setdefault("resolver", _SideFiles(str(source), outside))
     if isinstance(source, (str, Path)) and str(source).lower().endswith(".obj"):
         data = Path(source).read_bytes()
         if MSVC_NAN.search(data):
             import io
-            kwargs.setdefault("resolver", trimesh.resolvers.FilePathResolver(str(source)))
             source, kwargs["file_type"] = io.BytesIO(MSVC_NAN.sub(b"0", data)), "obj"
     loader = getattr(trimesh, "load_scene", None)
     if loader is not None:
@@ -155,7 +178,7 @@ def _load_scene_cached(path_string: str, modified_ns: int) -> object:
             scene.add_geometry(trimesh.Trimesh(points, faces, process=False),
                                geom_name=f"mesh{number}")
         return scene
-    return load_trimesh_scene(path_string, process=False)
+    return load_trimesh_scene(path_string, outside=True, process=False)
 
 
 def load_scene(path: Path) -> object:
@@ -882,19 +905,17 @@ def read_fbx(path: Path, epsilon: float = 0.0, ratio: float = 1e-6) -> FbxSummar
 def _fbx_reference_target(path: Path, candidates: tuple) -> Path:
     """Where an engine will look for an FBX texture: relative path, absolute path,
     then the bare filename next to the FBX (Unreal and Unity both fall back to it)."""
-    base = path.parent
     options = []
     for candidate in candidates:
-        normalised = candidate.replace("\\", "/")
-        options.append(base / normalised)
-        options.append(base / normalised.rsplit("/", 1)[-1])
+        options.append(beside(path, candidate))
+        options.append(path.parent / candidate.replace("\\", "/").rsplit("/", 1)[-1])
     for option in options:
         try:
             if option.is_file():
                 return option
         except OSError:
             continue
-    return options[0] if options else base
+    return options[0] if options else path.parent
 
 
 def _count_triangles_trimesh(path: Path) -> int:
@@ -928,6 +949,21 @@ def read_gltf_document(path: Path) -> dict:
         raise AssetError("glTF 1.0 file: this format was replaced by glTF 2.0 in 2017; "
                          "re-export it as glTF 2.0")
     return document
+
+
+@lru_cache(maxsize=4)
+def _gltf_document_at(path_string: str, modified_ns: int, size: int) -> dict:
+    return read_gltf_document(Path(path_string))
+
+
+def gltf_document(path: Path) -> dict:
+    """read_gltf_document, once for all the checks of one file (they ask up to
+    twenty times). Shared, so it is read and never changed."""
+    try:
+        state = Path(path).stat()
+    except OSError:
+        return read_gltf_document(path)
+    return _gltf_document_at(str(path), state.st_mtime_ns, state.st_size)
 
 
 def _glb_json_prefix(path: Path) -> bytes:
@@ -1047,7 +1083,7 @@ def count_triangles(path: Path) -> int:
     if suffix in USD_SUFFIXES:
         return usd_summary(path).triangles
     if suffix in GLTF_SUFFIXES:
-        document = read_gltf_document(path)
+        document = gltf_document(path)
         try:
             return _count_triangles_from_document(document)
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -1095,7 +1131,7 @@ def count_material_slots(path: Path) -> int:
 
     if suffix in GLTF_SUFFIXES:
         try:
-            document = read_gltf_document(path)
+            document = gltf_document(path)
         except (AssetError, ValueError, OSError, struct.error):
             return _count_material_slots_trimesh(path)
 
@@ -1174,7 +1210,7 @@ def buffer_bytes(path: Path, document: dict, index: int) -> bytes:
             return base64.b64decode(payload)
         except ValueError as exc:
             raise AssetError(f"glTF data URI is not valid base64 ({exc})") from exc
-    return (path.parent / unquote(uri)).read_bytes()
+    return beside(path, unquote(uri)).read_bytes()
 
 
 def read_accessor(path: Path, document: dict, index: int) -> list[tuple]:
@@ -1243,6 +1279,10 @@ def mesh_facts(path: Path, assumed_texture: int = 1024) -> dict:
     Units are taken as metres (glTF's unit; OBJ has none).
     """
     import numpy as np
+    if path.suffix.lower() in GLTF_SUFFIXES:
+        facts = _gltf_facts(path, assumed_texture)
+        if facts is not None:
+            return facts
     scene = render_scene(path, load_scene(path))
     meshes = scene.dump(concatenate=False) if hasattr(scene, "dump") else [scene]
     vertices = 0
@@ -1337,23 +1377,113 @@ def _gltf_local_matrix(node: dict):
     return result
 
 
+def _gltf_placed(document: dict, roots) -> list:
+    """[(node, its world matrix)] of every node the scene draws."""
+    nodes, placed, seen = document.get("nodes") or [], [], set()
+    stack = [(root, np.eye(4)) for root in roots]
+    while stack:
+        index, parent = stack.pop()
+        if index in seen or not isinstance(index, int) or not 0 <= index < len(nodes):
+            continue
+        seen.add(index)
+        world = parent @ _gltf_local_matrix(nodes[index])
+        placed.append((nodes[index], world))
+        stack.extend((child, world) for child in nodes[index].get("children") or [])
+    return placed
+
+
+def uv_transform(info: dict) -> tuple:
+    """(UV set, matrix (2, 2), offset (2,)) a glTF texture reference reads its UVs
+    through: KHR_texture_transform, which also undoes quantised UVs (0-4095)."""
+    extra = (info.get("extensions") or {}).get("KHR_texture_transform") or {}
+    turn = float(extra.get("rotation") or 0.0)
+    scale = np.asarray(extra.get("scale") or (1, 1), np.float64)
+    cosine, sine = math.cos(turn), math.sin(turn)
+    chosen = extra.get("texCoord", info.get("texCoord", 0))
+    return (chosen if isinstance(chosen, int) else 0,
+            np.array([[cosine, sine], [-sine, cosine]]) * scale,
+            np.asarray(extra.get("offset") or (0, 0), np.float64))
+
+
+def _gltf_facts(path: Path, assumed_texture: int):
+    """mesh_facts() of a glTF from its own accessors, or None when a mesh is
+    Draco-compressed. The scene loader decodes every texture to answer, and hands
+    back quantised UVs and tiled textures as stored: the Khronos avocado had
+    114,591,490 pixels per metre instead of 21,526 (23 Dec 2026)."""
+    from agk_gate.materials import materials_of
+    document = gltf_document(path)
+    roots = _gltf_scene_roots(document)
+    meshes, listed = document.get("meshes") or [], document.get("materials") or []
+    if roots is None or gltf_undecodable_compression(path) or any(
+            _gltf_draco(primitive) for mesh in meshes for primitive in mesh.get("primitives") or []):
+        return None
+    edges: dict = {}
+    for material in materials_of(path):
+        picture = material.slots.get("base_colour")
+        if picture is not None:
+            data = picture.data
+            if data is None:
+                with open(picture.path, "rb") as handle:
+                    data = handle.read()
+            size = image_size_from_bytes(data)
+            if size and min(size) >= 16:         # smaller is a palette or a placeholder
+                edges[material.number] = int(round(math.sqrt(size[0] * size[1])))
+    buffers: dict = {}
+    vertices = with_uv = without_uv = 0
+    colours = assumed = False
+    weighted = world_total = 0.0
+    try:
+        for node, world in _gltf_placed(document, roots):
+            if not isinstance(node.get("mesh"), int) or _gltf_is_collision_node(document, node):
+                continue
+            for primitive in meshes[node["mesh"]].get("primitives") or []:
+                attributes = primitive.get("attributes") or {}
+                faces = _gltf_triangles(path, document, primitive, buffers)
+                if faces is None or not len(faces) or "POSITION" not in attributes:
+                    continue
+                points = _accessor_numpy(path, document, attributes["POSITION"], buffers)[:, :3]
+                vertices += len(points)
+                colours = colours or "COLOR_0" in attributes
+                number = primitive.get("material")
+                entry = listed[number] if isinstance(number, int) and 0 <= number < len(listed) else {}
+                old = (entry.get("extensions") or {}).get("KHR_materials_pbrSpecularGlossiness") or {}
+                info = (entry.get("pbrMetallicRoughness") or {}).get("baseColorTexture") \
+                    or old.get("diffuseTexture") or {}
+                channel, matrix, _offset = uv_transform(info)
+                if f"TEXCOORD_{channel}" not in attributes:
+                    without_uv += 1
+                    continue
+                with_uv += 1
+                uv = _accessor_numpy(path, document, attributes[f"TEXCOORD_{channel}"], buffers)[:, :2]
+                corner, tri = (points @ world[:3, :3].T)[faces], uv[faces]
+                area = 0.5 * np.abs((tri[:, 1, 0] - tri[:, 0, 0]) * (tri[:, 2, 1] - tri[:, 0, 1])
+                                    - (tri[:, 2, 0] - tri[:, 0, 0]) * (tri[:, 1, 1] - tri[:, 0, 1]))
+                uv_area = float(np.nansum(area)) * abs(float(np.linalg.det(matrix)))
+                world_area = float(np.nansum(0.5 * np.linalg.norm(np.cross(
+                    corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1)))
+                assumed = assumed or number not in edges
+                edge = edges.get(number, assumed_texture)
+                weighted += uv_area * edge * edge
+                world_total += world_area
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
+        raise AssetError(f"damaged glTF ({_describe_unexpected(exc)}); re-export it") from exc
+    density = math.sqrt(weighted / world_total) if world_total > 0 and weighted > 0 else None
+    return {"vertices": int(vertices), "colours": colours, "texel_density": density,
+            "with_uv": with_uv, "without_uv": without_uv, "assumed_texture": assumed}
+
+
 def _gltf_posed_extent(path: Path):
-    """Size (x, y, z) of a glTF that is skinned, as its bones pose it (or has
-    sparse positions), or None when it is neither or cannot be read this way.
+    """Size (x, y, z) of a glTF as placed, a skinned mesh as its bones pose it,
+    or None when it cannot be read this way (Draco, or damage).
 
     glTF ignores a skinned mesh's own node: its joints place every vertex. The
     scene loader does not apply them, so two of eight Khronos sample characters
-    were measured in a pose nobody sees (23 Dec 2026)."""
-    document = read_gltf_document(path)
+    were measured in a pose nobody sees (23 Dec 2026). It also leaves a sparse
+    accessor's replacements out, and decodes every texture to answer."""
+    document = gltf_document(path)
     nodes, skins = document.get("nodes") or [], document.get("skins") or []
     roots = _gltf_scene_roots(document)
-    # trimesh leaves a sparse accessor's replacements out, so those are read here too.
-    accessors = document.get("accessors") or []
-    sparse = any(isinstance((primitive.get("attributes") or {}).get("POSITION"), int)
-                 and accessors[primitive["attributes"]["POSITION"]].get("sparse")
-                 for mesh in document.get("meshes") or [] for primitive in mesh.get("primitives") or []
-                 if (primitive.get("attributes") or {}).get("POSITION", -1) < len(accessors))
-    if not (skins or sparse) or roots is None or gltf_undecodable_compression(path):
+    if roots is None or gltf_undecodable_compression(path):
         return None
     try:
         world: dict = {}
@@ -1366,7 +1496,6 @@ def _gltf_posed_extent(path: Path):
             stack.extend((child, world[index]) for child in nodes[index].get("children") or [])
         buffers: dict = {}
         low, high = np.full(3, np.inf), np.full(3, -np.inf)
-        posed = sparse
         for index, matrix in world.items():
             node = nodes[index]
             if not isinstance(node.get("mesh"), int) or _gltf_is_collision_node(document, node):
@@ -1383,7 +1512,6 @@ def _gltf_posed_extent(path: Path):
                 if skin is None or "JOINTS_0" not in attributes or "WEIGHTS_0" not in attributes:
                     placed = (points @ matrix.T)[:, :3]
                 else:
-                    posed = True
                     joints = np.stack([world.get(joint, np.eye(4)) for joint in skin["joints"]])
                     if isinstance(skin.get("inverseBindMatrices"), int):
                         inverse = _accessor_numpy(path, document, skin["inverseBindMatrices"], buffers)
@@ -1402,10 +1530,10 @@ def _gltf_posed_extent(path: Path):
                 placed = placed[np.isfinite(placed).all(axis=1)]
                 if len(placed):
                     low, high = np.minimum(low, placed.min(axis=0)), np.maximum(high, placed.max(axis=0))
-    except (AssetError, IndexError, KeyError, TypeError, ValueError) as exc:
+    except (AssetError, IndexError, KeyError, OSError, TypeError, ValueError) as exc:
         LOG.debug("%s: posed size not read (%s)", path.name, exc)
         return None
-    return high - low if posed and np.isfinite(low).all() else None
+    return high - low if np.isfinite(low).all() else None
 
 
 #: Unit mix-ups: (factor, smaller unit, larger unit). Numbers written in the
@@ -1459,7 +1587,7 @@ def count_uv_channels(path: Path) -> int:
 
     if suffix in GLTF_SUFFIXES:
         try:
-            document = read_gltf_document(path)
+            document = gltf_document(path)
         except (AssetError, ValueError, OSError, struct.error):
             document = None
         if document is not None:
@@ -1501,7 +1629,7 @@ def max_bone_influences(path: Path, epsilon: float = 1e-4) -> int:
     if path.suffix.lower() not in GLTF_SUFFIXES:
         return 0  # .obj has no skin data
 
-    document = read_gltf_document(path)
+    document = gltf_document(path)
     worst = 0
     for mesh in document.get("meshes", []):
         for primitive in mesh.get("primitives", []):
@@ -1542,7 +1670,7 @@ def gltf_uses_draco(path: Path) -> bool:
     if path.suffix.lower() not in GLTF_SUFFIXES:
         return False
     try:
-        return _GLTF_DRACO in set(read_gltf_document(path).get("extensionsUsed") or [])
+        return _GLTF_DRACO in set(gltf_document(path).get("extensionsUsed") or [])
     except AssetError:
         return False
 
@@ -1555,7 +1683,7 @@ def gltf_undecodable_compression(path: Path) -> str:
     if path.suffix.lower() not in GLTF_SUFFIXES:
         return ""
     try:
-        document = read_gltf_document(path)
+        document = gltf_document(path)
     except AssetError:
         return ""
     used = set(document.get("extensionsUsed") or [])
@@ -1962,7 +2090,7 @@ def _fbx_skeleton(path: Path) -> Optional[dict]:
 
 
 def _gltf_skeleton(path: Path) -> Optional[dict]:
-    document = read_gltf_document(path)
+    document = gltf_document(path)
     nodes = document.get("nodes") or []
     skins = document.get("skins") or []
     meshes = document.get("meshes") or []
@@ -2239,7 +2367,7 @@ def _lightmap_meshes(path: Path, channel: int) -> dict:
             found["meshes"].append((name, uv, uv[triangles]))
         return found
     if suffix in GLTF_SUFFIXES:
-        document = read_gltf_document(path)
+        document = gltf_document(path)
         undecodable = gltf_undecodable_compression(path)
         if undecodable:
             found["unread"] = "the vertex data is compressed in a way this machine cannot decode"
@@ -2368,6 +2496,41 @@ def degenerate_mask(a, b, c, ratio: float = 1e-6, epsilon: float = 0.0):
     return mask
 
 
+def _gltf_drawn(path: Path):
+    """[(points, faces)] of every triangle mesh a glTF draws, read from its own
+    accessors: the scene loader decodes every texture on the way. None when a mesh
+    is Draco-compressed, which only the loader can open."""
+    document = gltf_document(path)
+    render, buffers, found = _gltf_render_meshes(document), {}, []
+    meshes = [mesh for index, mesh in enumerate(document.get("meshes") or []) if index in render]
+    if any(_gltf_draco(primitive) for mesh in meshes for primitive in mesh.get("primitives") or []):
+        return None
+    for mesh in meshes:
+        for primitive in mesh.get("primitives") or []:
+            faces = _gltf_triangles(path, document, primitive, buffers)
+            if faces is not None and len(faces):
+                position = (primitive.get("attributes") or {}).get("POSITION")
+                found.append((_accessor_numpy(path, document, position, buffers)[:, :3], faces))
+    return found
+
+
+def _drawn_meshes(path: Path):
+    """[(points, faces)] of the meshes as drawn, collision shapes left out."""
+    if path.suffix.lower() in GLTF_SUFFIXES:
+        try:
+            found = _gltf_drawn(path)
+        except AssetError as exc:
+            raise AssetError(f"could not read mesh: {exc}; re-export it") from exc
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            raise AssetError(_mesh_read_error(exc)) from exc
+        if found is not None:
+            return found
+    return [(np.asarray(geometry.vertices, dtype=np.float64), np.asarray(geometry.faces))
+            for geometry in _geometries(render_scene(path, load_scene(path)))
+            if getattr(geometry, "faces", None) is not None
+            and getattr(geometry, "vertices", None) is not None and len(geometry.faces)]
+
+
 def count_degenerate_triangles(path: Path, epsilon: float = 0.0, ratio: float = 1e-6) -> int:
     """Triangles that are flat or collapsed (see degenerate_mask)."""
     if path.suffix.lower() in FBX_SUFFIXES:
@@ -2379,13 +2542,7 @@ def count_degenerate_triangles(path: Path, epsilon: float = 0.0, ratio: float = 
         return 0
 
     total = 0
-    for geometry in _geometries(render_scene(path, load_scene(path))):
-        faces = getattr(geometry, "faces", None)
-        vertices = getattr(geometry, "vertices", None)
-        if faces is None or vertices is None or len(faces) == 0:
-            continue
-        vertices = np.asarray(vertices, dtype=np.float64)
-        faces = np.asarray(faces)
+    for vertices, faces in _drawn_meshes(path):
         if faces.size and (int(faces.max()) >= len(vertices) or int(faces.min()) < 0):
             raise AssetError("could not read mesh: it is damaged (a triangle points past the "
                              f"last of its {len(vertices):,} vertices); re-export it")
@@ -2447,7 +2604,7 @@ def embedded_texture_sizes(path: Path) -> list[tuple[str, int, int]]:
         return [tuple(item) for item in usd_summary(path).packed]
     if suffix not in GLTF_SUFFIXES:
         return []
-    document = read_gltf_document(path)
+    document = gltf_document(path)
     images = document.get("images") or []
     if not images:
         return []
@@ -2529,6 +2686,7 @@ def measure_texture(path: Path) -> tuple[int, int]:
             # was a perfectly good 1024x1024 texture; decoding is what notices the
             # missing second half ("image file is truncated").
             image.load()
+            texture_checks.keep_decoded(path, image)
     except Image.DecompressionBombError as exc:  # pragma: no cover - extreme input
         raise AssetError(f"image dimensions are unsafe to inspect ({exc})") from exc
     except OSError as exc:

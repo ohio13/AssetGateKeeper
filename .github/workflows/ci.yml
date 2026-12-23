@@ -136,6 +136,9 @@ jobs:
       - name: Version comparison suite
         run: python tests/test_compare.py
 
+      - name: Refinements suite (23 Dec corpus findings)
+        run: python tests/test_refinements.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 

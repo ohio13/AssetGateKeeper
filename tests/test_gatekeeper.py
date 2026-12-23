@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.error
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -942,7 +943,8 @@ gltf_dir = heal_root / "gltf"
 gltf_dir.mkdir()
 shutil.copy(DROP / "shattered.gltf", gltf_dir / "shattered.gltf")
 gltf_before = digest(gltf_dir / "shattered.gltf")
-gltf_verdict = agk.Gatekeeper(heal_budget, healer=healer_obj).check(gltf_dir / "shattered.gltf")
+# One flat triangle in a sound mesh is a note by default: this asks for the strict rule.
+gltf_verdict = agk.Gatekeeper(replace(heal_budget, degenerate_mode="block"), healer=healer_obj).check(gltf_dir / "shattered.gltf")
 expect("glTF geometry is not rewritten blind", not gltf_verdict.passed)
 expect("the glTF is byte-identical", digest(gltf_dir / "shattered.gltf") == gltf_before)
 expect("an unhealable asset still reports FAILED", gltf_verdict.status == "FAILED")

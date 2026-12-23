@@ -453,8 +453,9 @@ def analyse(geometry, budget, notes: Optional[list] = None,
     if not budget.allow_degenerate:
         degenerate = degenerate_prim_count(geometry, budget.degenerate_epsilon)
         if degenerate:
-            judge("degenerate", f"{degenerate:,} degenerate prims (zero area) - Nanite and ray "
-                                f"tracing compute garbage from these")
+            look = getattr(budget, "degenerate_finding", None)       # not in an older gate
+            judge("degenerate", look(degenerate, triangles)[1] if callable(look)
+                  else f"{degenerate:,} degenerate prims (zero area)")
 
     if wanted:
         problems.extend(structure_problems(geometry, budget, triangles, split, notes, node_name))
