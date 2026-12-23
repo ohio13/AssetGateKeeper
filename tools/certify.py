@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # (name, script, extra args, group). Order matters: the corpus first.
 SUITES = (
     ("gen_test_assets", "tests/gen_test_assets.py", (), "setup"),
+    ("lint", "tools/lint.py", (), "gate"),
     ("test_realworld", "tests/test_realworld.py", (), "gate"),
     ("test_gatekeeper", "tests/test_gatekeeper.py", (), "gate"),
     ("test_formats", "tests/test_formats.py", (), "gate"),
@@ -49,7 +50,7 @@ SUITES = (
     ("test_viewer_browser", "tests/test_viewer_browser.py", (), "workstation"),
     ("test_dcc_integration", "tests/test_dcc_integration.py", (), "dcc"),
 )
-QUICK = {"gen_test_assets", "test_gatekeeper", "test_formats", "test_workstation"}
+QUICK = {"gen_test_assets", "lint", "test_gatekeeper", "test_formats", "test_workstation"}
 PACKAGES = ("trimesh", "PIL", "numpy", "charset_normalizer", "watchdog", "playwright",
             "cryptography")
 

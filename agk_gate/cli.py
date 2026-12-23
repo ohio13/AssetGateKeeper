@@ -188,17 +188,23 @@ def _said(budget: Budget, rule: str, switched_on: bool) -> str:
 
 def describe_budget(budget: Budget) -> str:
     """One--line summary of the active rules, printed at startup."""
+    pot = _said(budget, "power_of_two", budget.require_power_of_two)
+    naming = _said(budget, "naming", budget.enforce_texture_naming)
+    pbr = _said(budget, "base_colour", budget.pbr_check)
+    degenerate = {"fail": "blocked", "warn": "warned", "off": "allowed"}[budget.severity_of("degenerate")]
+    refs = {"fail": "checked", "warn": "noted", "off": "ignored"}[
+        budget.severity_of("references") if budget.check_references else "off"]
     return (
         f"tris<={budget.max_triangles:,}  "
         f"texture<={budget.max_texture_edge}px  "
-        f"pot={_said(budget, "power_of_two", budget.require_power_of_two)}  "
+        f"pot={pot}  "
         f"materials<={budget.max_material_slots}  "
         f"influences<={budget.max_bone_influences}  "
         f"uvs<={budget.max_uv_channels}  "
-        f"degenerate={dict(fail="blocked", warn="warned", off="allowed")[budget.severity_of("degenerate")]}  "
-        f"naming={_said(budget, "naming", budget.enforce_texture_naming)}  "
-        f"refs={dict(fail="checked", warn="noted", off="ignored")[budget.severity_of("references") if budget.check_references else "off"]}  "
-        f"pbr={_said(budget, "base_colour", budget.pbr_check)}  "
+        f"degenerate={degenerate}  "
+        f"naming={naming}  "
+        f"refs={refs}  "
+        f"pbr={pbr}  "
         f"audit={'on' if budget.audit_transforms else 'off'}"
         + (f"  texture<={budget.max_texture_mb:g}MB({budget.texture_format})"
            if budget.max_texture_mb else "")
