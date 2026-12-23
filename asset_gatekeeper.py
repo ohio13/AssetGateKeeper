@@ -77,7 +77,7 @@ _sys.modules.setdefault("asset_gatekeeper", _sys.modules[__name__])
 import agk_gate.cli as _cli  # noqa: E402 - imports every part
 
 #: The parts in import order (agk_gate/__init__.py says what each holds).
-_PARTS = ("common", "mesh_health", "config", "readers", "gate", "audit", "report", "cli")
+_PARTS = ("common", "mesh_health", "config", "readers", "materials", "gate", "audit", "report", "cli")
 for _part in _PARTS:
     globals().update({_name: _value for _name, _value in
                       vars(_sys.modules[f"agk_gate.{_part}"]).items()

@@ -116,6 +116,10 @@ jobs:
       - name: Mesh health and severity suite
         run: python tests/test_mesh_health.py
 
+      # Images judged by the material slot they sit in (glTF, FBX, OBJ).
+      - name: Material textures suite
+        run: python tests/test_materials.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 

@@ -2804,22 +2804,22 @@ def pbr_note(name, budget=None):
     return "; ".join(note for note in verdict.warnings if "base colour" in note)
 
 
-expect("a pure-black albedo is noted: darker than charcoal, and it passes",
-       "below the 2% floor" in pbr_note("black_Albedo.png") and check(pbr_dir / "black_Albedo.png").passed,
+expect("a pure-black albedo is noted: darker than coal, and it passes",
+       "below the 0.013 floor" in pbr_note("black_Albedo.png") and check(pbr_dir / "black_Albedo.png").passed,
        pbr_note("black_Albedo.png"))
 expect("a pure-white albedo is noted: brighter than fresh snow",
-       "above the 87% ceiling" in pbr_note("white_Albedo.png"), pbr_note("white_Albedo.png"))
+       "above the 0.87 ceiling" in pbr_note("white_Albedo.png"), pbr_note("white_Albedo.png"))
 expect('[severity] base_colour = "fail" makes it fail',
        not check(pbr_dir / "black_Albedo.png",
                  agk.Budget.from_mapping({"severity": {"base_colour": "fail"}})).passed)
 expect("a mid-grey albedo passes", not pbr_note("grey_Albedo.png"), pbr_note("grey_Albedo.png"))
-expect("_Diffuse is checked the same way", "below the 2% floor" in pbr_note("black_Diffuse.png"))
+expect("_Diffuse is checked the same way", "below the 0.013 floor" in pbr_note("black_Diffuse.png"))
 expect("a normal map is not an albedo", not pbr_note("black_Normal.png"))
-expect("the note names the measured reflectance", "reflects 0.0% of the light" in pbr_note("black_Albedo.png"))
+expect("the note names the measured reflectance", "reflects 0.000 of the light" in pbr_note("black_Albedo.png"))
 expect("pbr can be switched off", not pbr_note("black_Albedo.png", agk.Budget(pbr_check=False)))
-# Measured materials (Epic's chart, linear): charcoal 0.02 is as dark as a real
-# surface gets and fresh snow 0.81 as bright; stored as sRGB that is 39 and 232.
-for value, said in ((36, True), (41, False), (232, False), (242, True)):
+# sRGB 30 to 240, the tolerant range of Substance's PBR guide. Measured charcoal is
+# 0.02 in linear light (sRGB 39) and fresh snow 0.81 (sRGB 232): both inside.
+for value, said in ((27, True), (32, False), (232, False), (242, True)):
     make_png(pbr_dir / f"v{value}_Albedo.png", (64, 64), (value,) * 3)
     expect(f"sRGB {value} is {'noted' if said else 'fine'} (judged in linear light)",
            bool(pbr_note(f"v{value}_Albedo.png")) is said, pbr_note(f"v{value}_Albedo.png"))
@@ -2833,7 +2833,7 @@ expect("a leaf on see-through black is judged by the leaf", not pbr_note("leaf_A
 (pbr_dir / "floor.toml").write_text("[texture]\npbr_floor = 0.6\n", encoding="utf-8")
 strict = agk.Budget.from_mapping(agk.parse_rules(pbr_dir / "floor.toml"))
 expect("a stricter floor catches mid-grey too",
-       "below the 60% floor" in pbr_note("grey_Albedo.png", strict))
+       "below the 0.6 floor" in pbr_note("grey_Albedo.png", strict))
 (pbr_dir / "bad.toml").write_text("[texture]\npbr_floor = \"dark\"\n", encoding="utf-8")
 try:
     agk.Budget.from_mapping(agk.parse_rules(pbr_dir / "bad.toml"))

@@ -328,14 +328,15 @@ platform. An unknown profile name is a config error (exit 2), not a silent fallb
 ### 3. PBR value sanitisation
 
 Base colour is *how much light a surface reflects*, and real surfaces live in a
-narrow band: on Epic's chart of measured materials charcoal reflects 2% and fresh
-snow 81%. Base colour textures (`pbr_suffixes`) are sampled at 64×64 and measured by
+narrow band: on Epic's chart of measured materials charcoal reflects 0.02 of it and
+fresh snow 0.81. The default limits are sRGB 30 to 240, the tolerant range of
+Substance's PBR guide. Base colour textures (`pbr_suffixes`) are sampled at 64×64 and measured by
 mean luminance in **linear light**, the scale those charts use (and by how much of
 the image is clipped to the extremes). See-through pixels are left out:
 
 ```
-note: base colour reflects 0.4% of the light on average, below the 2% floor: darker than charcoal, so light barely shows on it
-note: base colour reflects 95% of the light on average, above the 87% ceiling: brighter than fresh snow, so it glows in strong light (fine for polished metal)
+note: base colour reflects 0.004 of the light on average, below the 0.013 floor: darker than coal, so light barely shows on it
+note: base colour reflects 0.95 of the light on average, above the 0.87 ceiling: brighter than fresh snow, so it glows in strong light (fine for polished metal)
 ```
 
 It is a note; `[severity] base_colour = "fail"` blocks on it.

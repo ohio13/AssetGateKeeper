@@ -44,6 +44,8 @@ RULE_SEVERITY: dict[str, str] = {
     "lightmap": "fail",
     # what the pixels say
     "normal_maps": "warn", "packed_masks": "warn", "animated_images": "warn",
+    # what the materials say (agk_gate/materials.py)
+    "texture_slots": "warn", "transparency": "warn",
     # mesh health (agk_gate/mesh_health.py)
     **HEALTH_RULES,
 }
@@ -81,8 +83,10 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("loose_vertices", "Vertices no face uses"),
         ("split_vertices", "Every edge split: more vertices than needed"),
         ("holes", "Holes in the surface"))),
-    ("Texture pixels", (
-        ("normal_maps", "Normal maps"), ("packed_masks", "Packed masks"))),
+    ("Textures and materials", (
+        ("normal_maps", "Normal maps"), ("packed_masks", "Packed masks"),
+        ("texture_slots", "A texture in the wrong slot of its material"),
+        ("transparency", "Blended although nothing is see-through"))),
 )
 
 
@@ -169,10 +173,10 @@ class Budget:
     pbr_check: bool = True
     # Mean reflectance in linear light, the scale measured materials are listed
     # in: Epic's chart runs from charcoal and fresh asphalt (0.02) to fresh snow
-    # (0.81), and the ceiling leaves room for pale paint. Until 23 Dec 2026 the
-    # limits were read against the stored (sRGB) values, so anything short of
-    # near-black passed.
-    pbr_floor: float = 0.02               # sRGB 39/255
+    # (0.81). The limits leave a little room on both sides: sRGB 30 to 240, the
+    # tolerant range of Substance's PBR guide. Until 23 Dec 2026 they were read
+    # against the stored (sRGB) values, so anything short of near-black passed.
+    pbr_floor: float = 0.013              # sRGB 30/255
     pbr_ceiling: float = 0.87             # sRGB 240/255
     pbr_suffixes: tuple[str, ...] = ("_Albedo", "_Diffuse", "_BaseColor")
 

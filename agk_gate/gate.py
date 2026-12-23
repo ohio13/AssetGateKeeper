@@ -13,10 +13,11 @@ from typing import Optional, Sequence
 from urllib.parse import unquote
 
 from agk_gate import texture_checks
+from agk_gate.materials import base_colour_finding, material_findings, used_by_gltf
 from agk_gate.mesh_health import health_findings
 from agk_gate.common import (
     engine_module, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, MESH_SUFFIXES,
-    TEXTURE_SUFFIXES, walk_files, np,
+    TEXTURE_SUFFIXES, walk_files,
 )
 from agk_gate.config import (
     AssetError, Budget, BudgetException, DEFAULT_TAG_SIMILARITY, EXCEPTION_WARN_DAYS, Finding,
@@ -268,46 +269,8 @@ def orphaned_files(root: Path, scope=None, libraries=(), in_library: Optional[li
 # --- #
 
 def pbr_violation(path: Path, budget: Budget) -> Optional[str]:
-    """Is this base colour inside the range real surfaces have?
-
-    The mean reflectance in linear light - the scale measured materials are
-    listed in, and what the shader works with - against ``pbr_floor`` and
-    ``pbr_ceiling``. See-through pixels are left out: the colour behind a leaf's
-    alpha is never drawn. Sampled at 64x64: a 4k texture costs the same as a 512
-    to inspect, and one that is uniformly black is so at any resolution.
-    """
-    if Image is None or np is None:            # pragma: no cover - Pillow is optional
-        return None
-    try:
-        with Image.open(path) as image:
-            image = image.convert("RGBA")
-            image.thumbnail((64, 64), Image.BOX)
-            pixels = np.asarray(image, dtype=np.float64).reshape(-1, 4) / 255.0
-    except Exception as exc:     # unreadable: the texture check already fails it
-        LOG.debug("pbr: cannot sample %s: %s", path.name, exc)
-        return None
-    solid = pixels[:, 3] > 0.03
-    pixels = pixels[solid, :3] if solid.any() else pixels[:, :3]
-    if not len(pixels):
-        return None
-    linear = np.where(pixels <= 0.04045, pixels / 12.92, ((pixels + 0.055) / 1.055) ** 2.4)
-    weights = np.array([0.2126, 0.7152, 0.0722])
-    mean = float((linear @ weights).mean())
-    if mean < budget.pbr_floor:
-        return (f"base colour reflects {mean:.1%} of the light on average, below the "
-                f"{budget.pbr_floor:.0%} floor: darker than charcoal, so light barely shows on it")
-    if mean > budget.pbr_ceiling:
-        return (f"base colour reflects {mean:.0%} of the light on average, above the "
-                f"{budget.pbr_ceiling:.0%} ceiling: brighter than fresh snow, so it glows in "
-                "strong light (fine for polished metal)")
-
-    # A texture can average mid-grey and still be two clipped extremes.
-    stored = pixels @ weights
-    extreme = float(((stored <= 0.01) | (stored >= 0.99)).mean())
-    if extreme > 0.9:
-        return (f"{extreme:.0%} of the base colour is pure black or pure white: "
-                "no surface detail is left in it")
-    return None
+    """What is wrong with a base colour file's brightness (materials.base_colour_finding)."""
+    return base_colour_finding(path, budget)
 
 
 # --- #
@@ -1185,6 +1148,14 @@ class Gatekeeper:
             except Exception as exc:          # a health read must never break the verdict
                 warnings.append(f"mesh health not checked ({_describe_unexpected(exc)})")
 
+        # Its textures, by the slot the material uses them in: packed images, and
+        # files whose name does not say what they are.
+        try:
+            for rule, text in material_findings(path, self.budget):
+                (problems if rule else warnings).append(Finding.of(rule, text))
+        except Exception as exc:
+            warnings.append(f"material textures not checked ({_describe_unexpected(exc)})")
+
         try:
             packed = embedded_texture_sizes(path)
         except AssetError:
@@ -1467,7 +1438,9 @@ class Gatekeeper:
         is_normal, _ = texture_checks.normal_name_convention(path)
         if is_normal and budget.severity_of("normal_maps") != "off":
             found.extend(Finding.of("normal_maps", text) for text in texture_checks.normal_findings(
-                path, texture_checks.expected_convention(budget)))
+                # A glTF's own rule, not the engine's, says which way its green
+                # points; the model's check judges that (materials.py).
+                path, "" if used_by_gltf(path) else texture_checks.expected_convention(budget)))
         if budget.severity_of("packed_masks") != "off":
             layout = texture_checks.packed_layout(path)
             if layout:

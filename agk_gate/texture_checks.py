@@ -16,9 +16,9 @@ Three checks that read the image itself, not only its header:
   baked the other way) is reported as mixed.
 * **Packed masks** (``_ORM``, ``_ARM``, ``_RMA``, ``_MRA``, ``_MaskMap``):
   channels that were never packed (R, G and B the same image), an occlusion
-  channel that is nearly black, a metallic channel full of in-between values
-  (usually occlusion or roughness in the wrong slot), and a roughness of 0
-  everywhere (usually smoothness saved where roughness belongs).
+  channel that is nearly black, a metallic channel that is a copy of another or
+  swapped with occlusion, and a roughness of 0 everywhere (usually smoothness
+  saved where roughness belongs).
 
 Every finding is a warning unless ``[texture] normal_check`` / ``mask_check``
 is ``"fail"``; ``"off"`` turns a check off. Engines and their green: Unreal
@@ -27,6 +27,7 @@ reads DirectX, Unity, Godot, Blender and glTF read OpenGL.
 
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 from typing import Optional
@@ -141,9 +142,14 @@ def animation_warning(path: Path) -> str:
 
 # - pixels - #
 
-def _pixels(path: Path, nearest: bool = False):
+def opened(source):
+    """What Image.open takes: a file, or the bytes of an image packed in a model."""
+    return io.BytesIO(source) if isinstance(source, (bytes, bytearray, memoryview)) else source
+
+
+def _pixels(source, nearest: bool = False):
     """RGB(A) as floats 0-1, at most ANALYSIS_EDGE on the long side."""
-    with Image.open(path) as image:
+    with Image.open(opened(source)) as image:
         image.seek(0)
         mode = "RGBA" if "A" in image.getbands() else "RGB"
         image = image.convert(mode)
@@ -215,11 +221,17 @@ def green_convention(normals) -> tuple[str, float, int]:
     return "", max(opengl, 1 - opengl), len(votes)
 
 
-def normal_findings(path: Path, expected: str) -> list[str]:
-    """What is wrong with a normal map, in words (empty when nothing is)."""
-    _, claimed = normal_name_convention(path)
+def normal_findings(source, expected: str, claimed: Optional[str] = None,
+                    by_format: str = "") -> list[str]:
+    """What is wrong with a normal map, in words (empty when nothing is).
+
+    ``source`` is a file or packed bytes; ``claimed`` the green its name states
+    (read from the file name when not given); ``by_format`` the model format that
+    fixes the green itself (glTF: up), rather than the project's engine."""
+    if claimed is None:
+        claimed = normal_name_convention(source)[1]
     try:
-        pixels = _pixels(path)
+        pixels = _pixels(source)
     except Exception:              # unreadable: the size check already says so
         return []
     rgb = pixels[..., :3] * 2.0 - 1.0
@@ -252,6 +264,12 @@ def normal_findings(path: Path, expected: str) -> list[str]:
         return findings
     if not found:
         return findings
+    if by_format:
+        if expected and found != expected:
+            findings.append(f"green reads as {CONVENTION_WORDS[found]} ({share:.0%} of detailed areas "
+                            f"agree) but {by_format} {CONVENTION_WORDS[expected]}: lighting on "
+                            "it will look inverted everywhere; flip the green channel")
+        return findings
     if claimed and claimed != found:
         findings.append(f"named {CONVENTION_WORDS[claimed]} but the pixels read as "
                         f"{CONVENTION_WORDS[found]} ({share:.0%} of detailed areas agree); "
@@ -270,18 +288,29 @@ def normal_findings(path: Path, expected: str) -> list[str]:
 
 # - packed masks - #
 
-def mask_findings(path: Path, layout: tuple) -> list[str]:
+def mask_findings(source, layout: tuple) -> list[str]:
+    """``layout``: what red, green and blue hold; "" for a channel nothing reads."""
+    said = ", ".join(role or "unused" for role in layout)
     try:
-        pixels = _pixels(path, nearest=True)
+        pixels = _pixels(source, nearest=True)
     except Exception:
         return []
     channels = [pixels[..., index] for index in range(3)]
     findings = []
+    read = [index for index, role in enumerate(layout) if role]
     spread = max(float(np.std(channel)) for channel in channels)
     same = (np.abs(channels[0] - channels[1]) < 2 / 255) & (np.abs(channels[1] - channels[2]) < 2 / 255)
-    if spread > 0.02 and float(np.mean(same)) > 0.99:
+    if len(read) > 1 and spread > 0.02 and float(np.mean(same)) > 0.99:
         return [f"red, green and blue hold the same image: the channels were not packed "
-                f"(expected {', '.join(layout)})"]
+                f"(expected {said})"]
+    if "occlusion" in layout and "metallic" in layout:
+        shade, metal = channels[layout.index("occlusion")], channels[layout.index("metallic")]
+        black, white = float(np.mean(shade < 0.05)), float(np.mean(shade > 0.95))
+        if black + white > 0.95 and min(black, white) > 0.05 \
+                and float(np.mean((metal > 0.05) & (metal < 0.95))) > 0.5 and float(np.std(metal)) > 0.02:
+            return [f"{_CHANNEL[layout.index('occlusion')]} (occlusion) is only 0 or 1, as metallic is, and "
+                    f"{_CHANNEL[layout.index('metallic')]} (metallic) is shaded, as occlusion is: the two "
+                    f"look swapped (expected {said})"]
     for index, role in enumerate(layout):
         channel = channels[index]
         where = f"{_CHANNEL[index]} ({role})"
@@ -289,11 +318,19 @@ def mask_findings(path: Path, layout: tuple) -> list[str]:
             findings.append(f"{where} is almost black (mean {float(np.mean(channel)):.2f}): "
                             "the whole surface would be in shadow; channels in the wrong order?")
         elif role == "metallic":
+            twin = next((other for other, held in enumerate(layout) if held and other != index
+                         and spread > 0.02 and float(np.mean(np.abs(channel - channels[other]))) < 2 / 255),
+                        None)
             between = float(np.mean((channel > 0.15) & (channel < 0.85)))
-            if between > 0.25:
-                findings.append(f"{where} has {between:.0%} in-between values; metallic is "
-                                "normally 0 or 1, so this is likely occlusion or roughness in "
-                                f"the wrong slot (expected {', '.join(layout)})")
+            if twin is not None:
+                findings.append(f"{where} is a copy of the {layout[twin]}: metallic was never put in, so "
+                                "the surface turns to metal wherever that map is bright "
+                                f"(expected {said})")
+            # Worn metal has in-between values (up to 88% of a good helmet), so only
+            # a map that is nowhere clearly metal or clearly not is suspicious.
+            elif between > 0.95 and float(np.std(channel)) > 0.05:
+                findings.append(f"{where} is nowhere near 0 or 1; metallic normally is one or the other, "
+                                f"so this is likely another map in the wrong slot (expected {said})")
         elif role == "roughness" and float(channel.max()) < 0.02:
             findings.append(f"{where} is 0 everywhere, a perfect mirror: usually smoothness "
                             "saved where roughness belongs (invert it)")

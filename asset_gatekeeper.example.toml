@@ -73,10 +73,11 @@ naming = true
 suffixes = ["_Albedo", "_Normal", "_Roughness", "_BaseColor", "_ORM"]
 
 # Base colour is how much light a surface reflects, and real surfaces sit in a
-# narrow band: charcoal reflects 2%, fresh snow 81% (Epic's measured materials).
-# Both limits are the mean in linear light, on the 0..1 scale. A note by default.
+# narrow band: charcoal reflects 0.02 of it, fresh snow 0.81 (Epic's measured
+# materials). Both limits are the mean in linear light; the defaults are sRGB 30
+# and 240, the tolerant range of Substance's PBR guide. A note by default.
 pbr = true
-pbr_floor = 0.02          # 39 of 255 in an sRGB image
+pbr_floor = 0.013         # 30 of 255 in an sRGB image
 pbr_ceiling = 0.87        # 240 of 255 in an sRGB image
 pbr_suffixes = ["_Albedo", "_Diffuse", "_BaseColor"]   # normal/roughness maps are not albedo
 
