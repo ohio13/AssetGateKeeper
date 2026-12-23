@@ -469,6 +469,12 @@ in the inspector lists every version with its triangles and time, and what
 changed from the one before (triangles, vertices, material slots, texture size,
 file size).
 
+* **What changed** is listed under the versions, read from the two files: the parts
+  that changed shape (by how much, and over how much of their surface), UVs,
+  normals, materials, textures, bones, clips and size, and which of the gate's
+  findings are fixed or new. A texture shows before, after and where they differ.
+  A file that was only saved again says so. What could not be read is named, never
+  counted as unchanged.
 * **Overlay previous** draws the version before as an orange wireframe over this
   one; **Side by side** puts it, solid orange, to the left. A second click turns
   it off.

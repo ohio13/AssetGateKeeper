@@ -1730,6 +1730,32 @@ status, nv = vc.json(f"/api/assets?filename=crate_fixed.obj&version_of={up['id']
                      OBJ.encode() + b"# fixed\n")
 expect("version_of adds a version under another file name", status == 201
        and nv["family_id"] == up["family_id"] and nv["version"] == 2, nv)
+status, body = vc.json(f"/api/assets/{nv['id']}/changes")
+expect("what changed since the version before: saved again, nothing in it changed",
+       status == 200 and body["verdict"] == "same" and body["since_version"] == 1
+       and body["since_id"] == up["id"], body)
+status, body = vc.json(f"/api/assets/{up['id']}/changes")
+expect("... the first version has nothing to compare with, and says so", status == 404
+       and "first version" in body["error"], (status, body))
+status, body = vc.json(f"/api/assets/{nv['id']}/changes?since=99999")
+expect("... and another asset's id is not a version of this one", status == 404, (status, body))
+_wall = [_io.BytesIO(), _io.BytesIO()]
+Image.new("RGB", (64, 64), (120, 120, 120)).save(_wall[0], format="PNG")
+_marked = Image.new("RGB", (64, 64), (120, 120, 120))
+_marked.paste((250, 40, 40), (0, 0, 32, 32))
+_marked.save(_wall[1], format="PNG")
+status, w1 = vc.json("/api/assets?filename=T_Wall_BaseColor.png&source_path=//depot/wall.png", "POST",
+                     _wall[0].getvalue())
+status, w2 = vc.json("/api/assets?filename=T_Wall_BaseColor.png&source_path=//depot/wall.png", "POST",
+                     _wall[1].getvalue())
+status, body = vc.json(f"/api/assets/{w2['id']}/changes")
+expect("a repainted texture: how much of it, with a picture to look at",
+       body["picture"] is True and any("25% of it" in item["text"] for item in body["changes"]), body)
+_status, _bytes = vc.call(f"/api/assets/{w2['id']}/changes/picture")[:2]
+_bytes = _bytes if isinstance(_bytes, bytes) else str(_bytes).encode("latin-1", "replace")
+expect("... which is a PNG of before, after and the difference", _status == 200 and b"PNG" in _bytes[:8], _status)
+status, _nothing = vc.call(f"/api/assets/{nv['id']}/changes/picture")[:2]
+expect("... and a model has none", status == 415, status)
 status, body = vc.json("/api/assets?filename=a.obj&version_of=x", "POST", OBJ.encode())
 expect("a bad version_of is a 400", status == 400, (status, body))
 status, every = vc.json("/api/assets?all_versions=1")

@@ -15,6 +15,7 @@ import os
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import replace
@@ -28,6 +29,7 @@ from agk_gate.common import (
     is_candidate, LOG, Observer, polypaint_module, REMOTE_RULES_ENV, RULES_CACHE_FILENAME,
     RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, trimesh, __version__, walk_files,
 )
+from agk_gate.compare import compare, file_at_revision, comparison_text
 from agk_gate.engine_settings import sidecar_paths
 from agk_gate.config import (
     AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS,
@@ -1487,6 +1489,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "(shipped presets or your own [platforms.*]; targets = [...] in "
                              "rules.toml does the same). Each finding names the platforms it is "
                              "too much for")
+    parser.add_argument("--compare-to", metavar="OLD", default=None,
+                        help="say what changed in this asset since OLD: an older file, or a Git "
+                             "revision (HEAD, a tag, a commit). Shape, UVs, materials, textures, rig, "
+                             "clips, size, and which findings are fixed or new. Nothing is written")
     parser.add_argument("--no-reference-check", action="store_false", dest="check_references",
                         default=None, help="do not fail assets with missing texture/buffer links")
     parser.add_argument("--no-pbr-check", action="store_false", dest="pbr_check", default=None,
@@ -1768,6 +1774,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return run_args(args)
 
 
+def run_compare(path: Path, args: argparse.Namespace) -> int:
+    """--compare-to: what changed in one asset since another file or a Git revision."""
+    if not path.is_file() or not is_candidate(path):
+        LOG.error("--compare-to compares one model or texture: pass the new file")
+        return 2
+    project = project_root_for(path)
+    try:
+        budget = resolve_budget(project, args)[0]
+    except ConfigError as exc:
+        LOG.error("invalid rules: %s", exc)
+        return 2
+    asked = str(args.compare_to)
+    with tempfile.TemporaryDirectory(prefix="agk-compare-") as scratch:
+        old = Path(asked).expanduser()
+        if not old.is_file():
+            try:
+                old = file_at_revision(path, asked, Path(scratch))
+            except (ValueError, OSError) as exc:
+                LOG.error("cannot compare: %s", exc)
+                return 2
+        found = compare(old, path, budget)
+    if args.json:
+        print(json.dumps(dict(found.as_dict(), before=asked, after=str(path)), ensure_ascii=False))
+    else:
+        print(comparison_text(found, asked, path.name))
+    return 0
+
+
 def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
     """Everything main() does once the command line is parsed, for one path.
 
@@ -1823,6 +1857,8 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
     if not root.exists():
         LOG.error("not found: %s", root)
         return 2
+    if getattr(args, "compare_to", None):
+        return run_compare(root, args)
     # Single-file mode lets a DCC plugin gate one temporary export directly.
     watch_dir = root if root.is_dir() else root.parent
 

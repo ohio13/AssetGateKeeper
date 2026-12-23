@@ -2815,6 +2815,40 @@ function signedDelta(value, previous, unit = "") {
   return `${delta > 0 ? "+" : "-"}${fmt(Math.abs(delta))}${unit}${share}`;
 }
 
+// What the artist changed since the version before: the server reads both files.
+let changesTicket = 0;
+
+async function loadChanges(asset) {
+  const ticket = ++changesTicket;
+  let result;
+  let failed = "";
+  try {
+    result = await json(`/api/assets/${asset.id}/changes`);
+  } catch (error) {
+    failed = error.message;
+  }
+  const box = $("version-changes");
+  if (ticket !== changesTicket || !box) return;      // another asset was picked meanwhile
+  if (failed) {
+    box.innerHTML = `<div class="sub">What changed is not known: ${escapeHtml(failed)}</div>`;
+    return;
+  }
+  const said = result.changes || [];
+  const checks = said.filter((item) => item.about === "gate");
+  const lines = (items) => items.length
+    ? `<ul>${items.map((item) => `<li>${escapeHtml(item.text)}</li>`).join("")}</ul>` : "";
+  box.innerHTML = `<div class="changes-head">Since v${result.since_version}: `
+    + `${escapeHtml(result.headline)}</div>`
+    + lines(said.filter((item) => item.about !== "gate"))
+    + (checks.length ? `<div class="changes-checks">The checks</div>${lines(checks)}` : "")
+    + (result.unread || []).map((text) => `<div class="sub">Not compared: ${escapeHtml(text)}</div>`).join("")
+    + (result.picture
+      ? `<a href="/api/assets/${asset.id}/changes/picture" target="_blank" rel="noopener">`
+        + `<img class="changes-picture" src="/api/assets/${asset.id}/changes/picture" `
+        + `alt="Version ${result.since_version}, version ${result.version}, and where they differ"></a>`
+        + '<div class="sub">Before, after, and where they differ (orange)</div>' : "");
+}
+
 function renderReview(asset) {
   const versions = (asset && asset.versions) || [];
   const list = $("version-list");
@@ -2863,6 +2897,12 @@ function renderReview(asset) {
     delta.className = "version-delta";
     delta.innerHTML = `<strong>v${asset.version} vs v${previous.version}:</strong> ${lines.join(" · ")}`;
     list.appendChild(delta);
+    const changes = document.createElement("div");
+    changes.id = "version-changes";
+    changes.className = "version-changes";
+    changes.innerHTML = '<div class="sub">Comparing the two files...</div>';
+    list.appendChild(changes);
+    loadChanges(asset);
   }
   const comparable = previous && previewable(asset) && (asset.kind === "mesh")
     && (previous.kind === "mesh");

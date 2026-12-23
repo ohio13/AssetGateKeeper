@@ -98,6 +98,7 @@ Measured on a 2-core Linux machine, 50 small files (25 64 px PNGs, 25
 | Flag | Effect |
 |---|---|
 | `--preset NAME` | apply a shipped budget (`--list-presets`); numbers only |
+| `--compare-to OLD` | say what changed in one asset since `OLD`: an older file, or a Git revision (`HEAD`, a tag, a commit). `--json` for a script. Nothing is written |
 | `--targets NAMES` | check against several platforms in one run (`ps5,switch2,quest3`); each finding names the platforms it is too much for |
 | `--platform NAME` | select a `[platforms.NAME]` table from the rules file |
 | `--triangles N` | override `mesh.max_triangles` |

@@ -700,6 +700,13 @@ with sync_playwright() as playwright:
     expect("the depot path and changelist are shown, with a copy button",
            page.locator("#source-text").get_attribute("data-raw") == "//depot/Art/vase.obj @502"
            and page.locator("#source-copy").is_visible(), page.locator("#source-text").get_attribute("data-raw"))
+    page.wait_for_selector("#version-changes .changes-head", timeout=15000)
+    changes_text = page.locator("#version-changes").inner_text()
+    expect("... and, read from the two files, what the artist changed",
+           "Since v1: changed: shape" in changes_text
+           and "triangles 2,208 to 2,209 (+1)" in changes_text, changes_text)
+    if "--shots" in sys.argv:
+        page.locator("#version-list").screenshot(path=str(WORK / "changes.png"))
     page.click("#compare-overlay")
     page.wait_for_function("() => document.getElementById('status').textContent.includes('wireframe over')",
                            timeout=15000)
@@ -1211,8 +1218,10 @@ with sync_playwright() as playwright:
            and admin.locator("#tags input[data-kind=size-max]").first.input_value() == "3")
     admin.fill("#tags input[data-kind=size-max] >> nth=0", "2.5")
     admin.click("#save")
-    admin.wait_for_function(
-        "() => /saved|Saved/.test(document.body.innerText)", timeout=15000)
+    # Not "is 'saved' on the page": it always is. The page says so once the server has.
+    admin.wait_for_function("() => document.getElementById('dirty').textContent === "
+                            "'all changes saved' && !document.getElementById('save').disabled",
+                            timeout=15000)
     _saved = ahs.agk.parse_rules(game / "rules.toml")
     _doors = (_saved.get("tags") or {}).get("doors") or {}
     expect("Save writes the new size and keeps [tags.doors.lod] (it used to keep only the polygons)",

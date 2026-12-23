@@ -39,6 +39,8 @@ Routes
     GET  /api/assets/<id>/files/<path>             -> serve it
     GET  /api/assets/<id>/preview   -> converted preview (FBX .glb, texture .png)
     GET  /api/assets/<id>/check     -> the gate's verdict and notes here, with the project's rules
+    GET  /api/assets/<id>/changes   -> what changed since the version before (?since=<id>)
+    GET  /api/assets/<id>/changes/picture -> a texture before, after and where it differs (PNG)
     GET  /api/assets/<id>/heal      -> what "Fix" would change (dry run, nothing stored)
     POST /api/assets/<id>/heal      -> make the fixed copy as a new asset (original kept)
     GET  /api/assets/<id>/collision
@@ -1741,6 +1743,63 @@ def check_asset(db_path: str | Path, data_dir: Path, asset_id: int,
     return answer
 
 
+_CHANGES_CACHE: dict = {}
+
+
+def _version_before(db_path: str | Path, data_dir: Path, asset_id: int, since: str) -> tuple:
+    """(this asset, the version to compare with, both stored files)."""
+    asset = get_asset(db_path, asset_id)
+    versions = list_versions(db_path, int(asset["family_id"] or asset["id"]))
+    earlier = [item for item in versions if item["version"] < asset["version"]]
+    if since:
+        chosen = next((item for item in versions if str(item["id"]) == str(since)), None)
+        if chosen is None:
+            raise WorkstationError("that is not a version of this asset", 404)
+    elif earlier:
+        chosen = earlier[-1]
+    else:
+        raise WorkstationError("this is the first version: there is nothing to compare it with", 404)
+    old = get_asset(db_path, int(chosen["id"]))
+    files = []
+    for row in (old, asset):
+        folder = asset_folder(data_dir, row)
+        stored = folder / row["filename"] if folder is not None else None
+        if stored is None or not stored.is_file():
+            raise WorkstationError(f"the stored file of v{row['version']} is missing", 410)
+        files.append(stored)
+    return asset, old, files
+
+
+def asset_changes(db_path: str | Path, data_dir: Path, asset_id: int, since: str = "",
+                  rules_path: str = "", rules_root: str = "") -> dict:
+    """What changed from an earlier version (the one before, unless ``since`` names
+    another), with the gate's findings that are fixed or new. Read-only."""
+    asset, old, files = _version_before(db_path, Path(data_dir), asset_id, since)
+    budget, _settings, label = heal_rules(rules_path, rules_root)
+    key = (str(db_path), asset["id"], old["id"], label, repr(budget),
+           tuple((str(path), path.stat().st_mtime_ns) for folder in {path.parent for path in files}
+                 for path in sorted(folder.rglob("*")) if path.is_file()))
+    if key not in _CHANGES_CACHE:
+        if len(_CHANGES_CACHE) > 128:
+            _CHANGES_CACHE.clear()
+        _CHANGES_CACHE[key] = agk.compare(files[0], files[1], budget).as_dict()
+    texture = all(path.suffix.lower() in agk.TEXTURE_SUFFIXES for path in files)
+    return dict(_CHANGES_CACHE[key], asset_id=asset["id"], version=asset["version"],
+                since_id=old["id"], since_version=old["version"],
+                picture=texture and _CHANGES_CACHE[key]["verdict"] == "changed")
+
+
+def changes_picture(db_path: str | Path, data_dir: Path, asset_id: int, since: str = "") -> bytes:
+    """A PNG of a texture before, after and where the two differ."""
+    _asset, _old, files = _version_before(db_path, Path(data_dir), asset_id, since)
+    if not all(path.suffix.lower() in agk.TEXTURE_SUFFIXES for path in files):
+        raise WorkstationError("only two versions of a texture have a picture of what changed", 415)
+    try:
+        return agk.picture_panels(files[0], files[1])
+    except Exception as exc:
+        raise WorkstationError(f"this image format is not decoded here ({type(exc).__name__})", 415) from exc
+
+
 def heal_asset(db_path: str | Path, data_dir: Path, asset_id: int, apply: bool,
                rules_path: str = "", rules_root: str = "") -> dict:
     """Preview (``apply=False``) or make a healed copy of an asset.
@@ -3045,6 +3104,7 @@ ASSET_REFERENCES_RE = re.compile(r"^/api/assets/(\d+)/references$")
 ASSET_REPORT_RE = re.compile(r"^/api/assets/(\d+)/report$")
 ASSET_HEAL_RE = re.compile(r"^/api/assets/(\d+)/heal$")
 ASSET_CHECK_RE = re.compile(r"^/api/assets/(\d+)/check$")
+ASSET_CHANGES_RE = re.compile(r"^/api/assets/(\d+)/changes(/picture)?$")
 COLLISION_OBJ_RE = re.compile(r"^/api/assets/(\d+)/collision\.obj$")
 ASSET_REVIEW_RE = re.compile(r"^/api/assets/(\d+)/reviews?$")
 APPROVAL_RE = re.compile(r"^/api/approvals/([0-9a-fA-F]{64})$")
@@ -3473,6 +3533,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, check_asset(server.db_path, Path(server.data_dir),
                                         int(match.group(1)), rules_path=server.rules_path,
                                         rules_root=server.rules_root))
+            return
+
+        match = ASSET_CHANGES_RE.match(path)
+        if match:
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            since = (query.get("since") or [""])[0]
+            if match.group(2):
+                self._send(200, changes_picture(server.db_path, Path(server.data_dir),
+                                                int(match.group(1)), since), "image/png")
+            else:
+                self._json(200, asset_changes(server.db_path, Path(server.data_dir), int(match.group(1)),
+                                              since, rules_path=server.rules_path,
+                                              rules_root=server.rules_root))
             return
 
         match = ASSET_HEAL_RE.match(path)

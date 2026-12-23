@@ -132,6 +132,10 @@ jobs:
       - name: Animation and rig suite
         run: python tests/test_animation.py
 
+      # What changed between two versions, also against a Git revision.
+      - name: Version comparison suite
+        run: python tests/test_compare.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 
