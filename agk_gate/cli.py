@@ -31,7 +31,7 @@ from agk_gate.common import (
 from agk_gate.config import (
     AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS,
     HEALABLE_NOTES, load_rules, MemoryTotal, preset_summary, PRESETS, resolve_budget,
-    resolve_exceptions, resolve_totals, run_init, TAG_MODES, Verdict,
+    resolve_exceptions, resolve_totals, run_init, TAG_MODES, targets_for, Verdict,
 )
 from agk_gate.readers import (
     FBX_SUFFIXES, read_fbx,
@@ -364,7 +364,7 @@ def rules_fingerprint(gatekeeper: "Gatekeeper") -> str:
     parts = [__version__, code, mesh_library, repr(gatekeeper.budget),
              repr(sorted((name, repr(budget)) for name, budget in gatekeeper.tag_budgets.items())),
              repr(sorted(gatekeeper.overrides.items())), gatekeeper.tag_mode,
-             repr(gatekeeper.tag_similarity), repr(exceptions), repr(gatekeeper.want_memory),
+             repr(gatekeeper.targets), repr(gatekeeper.tag_similarity), repr(exceptions), repr(gatekeeper.want_memory),
              str(gatekeeper.root), str(gatekeeper.tag_root)]
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
@@ -1480,6 +1480,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--platform", metavar="NAME", default=None,
                         help="apply the [platforms.<NAME>] compression profile from rules.toml "
                              "(e.g. mobile, console, pc)")
+    parser.add_argument("--targets", metavar="NAMES", default=None,
+                        help="check against several platforms in one run, e.g. ps5,switch2,quest3 "
+                             "(shipped presets or your own [platforms.*]; targets = [...] in "
+                             "rules.toml does the same). Each finding names the platforms it is "
+                             "too much for")
     parser.add_argument("--no-reference-check", action="store_false", dest="check_references",
                         default=None, help="do not fail assets with missing texture/buffer links")
     parser.add_argument("--no-pbr-check", action="store_false", dest="pbr_check", default=None,
@@ -1906,6 +1911,14 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
     if overrides:
         LOG.info("cli     overriding %s", ", ".join(overrides))
     LOG.info("budget  %s", describe_budget(budget))
+    try:
+        targets = targets_for(watch_dir, args, remote_document)
+    except ConfigError as exc:
+        LOG.error("invalid targets: %s", exc)
+        return 2
+    if targets:
+        LOG.info("targets %s (their numbers replace the budget's)",
+                 ", ".join(target.label for target in targets))
 
     if getattr(args, "bake_polypaint", False):
         return run_bake_polypaint(root, budget, args)
@@ -2000,7 +2013,7 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
     gatekeeper = Gatekeeper(budget, healer=healer, overrides=overrides,
                             tag_budgets=tag_budgets,
                             tag_mode=tag_mode, tag_similarity=tag_similarity,
-                            tag_root=project_dir, exceptions=exceptions)
+                            tag_root=project_dir, exceptions=exceptions, targets=targets)
     gatekeeper.want_memory = bool(totals)
     reporter = Reporter(color=not args.no_color and not args.json, root=watch_dir,
                         json_mode=args.json, telemetry=telemetry, notifier=notifier)

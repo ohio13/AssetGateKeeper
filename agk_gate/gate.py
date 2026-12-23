@@ -21,7 +21,7 @@ from agk_gate.common import (
 )
 from agk_gate.config import (
     AssetError, Budget, BudgetException, DEFAULT_TAG_SIMILARITY, EXCEPTION_WARN_DAYS, Finding,
-    HEALABLE_NOTES, is_normal_name, _mb, mesh_memory_bytes, resolve_tag, TAG_MODES, texture_memory_bytes,
+    HEALABLE_NOTES, RULE_SEVERITY, Target, TARGET_FIELDS, is_normal_name, _mb, mesh_memory_bytes, resolve_tag, TAG_MODES, texture_memory_bytes,
     Verdict,
 )
 from agk_gate.readers import (
@@ -159,6 +159,21 @@ def resolve_references(path: Path) -> list[tuple[str, Path]]:
         normalised = written.replace("\\", "/")
         resolved.append((written, (base / normalised)))
     return resolved
+
+
+def download_bytes(path: Path) -> tuple[int, int]:
+    """(bytes a browser fetches to show this model, files beside it): the model with
+    every buffer and texture it names, each counted once."""
+    total, seen = path.stat().st_size, set()
+    for _written, target in resolve_references(path):
+        try:
+            real = target.resolve()
+            if real not in seen and real.is_file():
+                seen.add(real)
+                total += real.stat().st_size
+        except OSError:
+            continue
+    return total, len(seen)
 
 
 def missing_references(path: Path) -> list[tuple[str, Path]]:
@@ -820,6 +835,10 @@ def n64_tmem_check(path: Path, width: int, height: int) -> tuple:
                   f"the N64's 4 KB texture memory - {kind} holds {limit:,} texels; {advice}")
 
 
+#: More than any file holds: a budget the platforms' own numbers replace.
+NO_LIMIT = 10 ** 9
+
+
 class Gatekeeper:
     """Applies the budget rules and returns a Verdict. No I/O side effects.
 
@@ -836,8 +855,10 @@ class Gatekeeper:
                  tag_root: Optional[Path] = None,
                  root: Optional[Path] = None,
                  exceptions: Sequence["BudgetException"] = (),
-                 today: Optional[date] = None) -> None:
+                 today: Optional[date] = None, targets: Sequence["Target"] = ()) -> None:
         self.budget = budget
+        # Platforms to check against in the same run (targets = [...], --targets).
+        self.targets = tuple(targets)
         self.exceptions = tuple(exceptions)
         self.today = today
         # file -> the path [[exceptions]] see it under (the P4 trigger's temp copy
@@ -889,6 +910,9 @@ class Gatekeeper:
         budget, tag, warning = self._budget_for(path)
         budget, exception_notes, expired = self._exceptions_for(path, budget)
         previous = self.budget
+        full = budget                              # with the project's own numbers
+        if self.targets:
+            budget = self._without_target_numbers(budget)
         if budget is not previous:
             # One asset is inspected at a time (single worker thread), so a
             # scoped swap is safe and avoids threading a budget through every
@@ -911,6 +935,8 @@ class Gatekeeper:
                                   unreadable=True)
             if self.healer is not None:
                 verdict = self._heal_or_keep(path, verdict)
+            if self.targets and not verdict.unreadable:
+                verdict = self._check_targets(verdict, full, tag)
         finally:
             self.budget = previous
             self._naming = (build_naming_pattern(previous.texture_suffixes)
@@ -937,6 +963,74 @@ class Gatekeeper:
             return Verdict(verdict.path, verdict.problems, verdict.metric, verdict.stats,
                            verdict.heal_notes, tuple(notes), verdict.unreadable)
         return verdict
+
+    def _without_target_numbers(self, budget: Budget) -> Budget:
+        """With targets, their numbers replace the project's own for the budgets they
+        set. One a category, an exception or a flag set for this file still counts."""
+        changes = {}
+        for field in {field for target in self.targets for field in target.fields}:
+            if field in ("require_power_of_two", "n64_tmem") or field in self.overrides \
+                    or getattr(budget, field) != getattr(self.budget, field):
+                continue
+            changes[field] = 0.0 if field == "max_download_mb" else NO_LIMIT
+        return replace(budget, **changes) if changes else budget
+
+    def _check_targets(self, verdict: Verdict, budget: Budget, tag: Optional[str]) -> Verdict:
+        """The same file against each platform's own numbers; one line per rule, with
+        every platform it is too much for."""
+        path = verdict.path
+        waived = {exception.rule: exception.allow for exception in self.exceptions
+                  if exception.active(self.today or date.today())
+                  and exception.matches(self.exception_paths.get(path, path))}
+        over: dict[str, list] = {}
+        fits = []
+        usual, naming = self.budget, self._naming
+        self._naming = None
+        try:
+            for target in self.targets:
+                limits = {field: getattr(target.budget, field) for field in target.fields}
+                if target.prop_triangles and tag and tag.startswith("prop"):
+                    limits["max_triangles"] = target.prop_triangles
+                for field, allowed in waived.items():
+                    if field in limits:
+                        limits[field] = max(limits[field], allowed) if not isinstance(allowed, bool) \
+                            else allowed
+                levels = dict.fromkeys(RULE_SEVERITY, "off")
+                for field in limits:
+                    rule = TARGET_FIELDS[field]
+                    levels[rule] = dict(target.budget.severity).get(rule, budget.severity_of(rule))
+                self.budget = replace(budget, severity=tuple(sorted(levels.items())),
+                                      check_references=False, pbr_check=False, **limits)
+                seen = self._inspect(path)
+                hits = [(item, True) for item in seen.problems] + [(item, False) for item in seen.warnings]
+                hits = [(item, fails) for item, fails in hits if getattr(item, "rule", "")]
+                if not hits:
+                    fits.append(target.name)
+                field_of = {TARGET_FIELDS[field]: field for field in limits}
+                for item, fails in hits:
+                    over.setdefault(item.rule, []).append(
+                        (limits.get(field_of.get(item.rule, ""), 0), target.label, str(item), fails))
+        finally:
+            self.budget, self._naming = usual, naming
+        problems, warnings = list(verdict.problems), list(verdict.warnings)
+        for rule, hits in over.items():
+            hits.sort(key=lambda hit: hit[0])       # the tightest platform speaks, the rest are listed
+            limit, label, text, _fails = hits[0]
+            also = ", ".join(f"{name}" + (f" ({value:,})" if type(value) is int and value > 1 else "")
+                             for value, name, _text, _fails in hits[1:])
+            line = Finding.of(rule, f"{label}: {text}" + (f"; also over on {also}" if also else ""))
+            # The plain run's own note on the same rule (a size that is not a
+            # power of two) says less: this one replaces it.
+            if rule in ("power_of_two", "n64_tmem"):
+                problems = [item for item in problems if getattr(item, "rule", "") != rule]
+                warnings = [item for item in warnings if getattr(item, "rule", "") != rule]
+            (problems if any(hit[3] for hit in hits) else warnings).append(line)
+        count = len(self.targets)
+        said = f"fits all {count}" if len(fits) == count else f"fits {', '.join(fits)}" if fits \
+            else f"fits none of {count}"
+        return replace(verdict, problems=tuple(problems), warnings=tuple(warnings),
+                       metric=f"{verdict.metric} / {said}".lstrip(" /"),
+                       stats=verdict.stats + (("targets", count), ("targets_fit", len(fits))))
 
     def _budget_for(self, path: Path) -> tuple[Budget, Optional[str], Optional[str]]:
         if not self.tag_budgets:
@@ -1193,6 +1287,16 @@ class Gatekeeper:
 
         # Memory (G2) and texel density (G8): measured when budgeted, or when a
         # [[totals]] line needs the number.
+        if self.budget.max_download_mb:
+            size, loose = download_bytes(path)
+            stats.append(("download_kb", size // 1024))
+            metrics.append(f"{_mb(size)} download")
+            if size > self.budget.max_download_mb * 1024 * 1024:
+                problems.append(Finding.of(
+                    "download_size", f"{_mb(size)} to download exceeds the {self.budget.max_download_mb:g} MB "
+                    "budget" + (f" (the model and the {loose} file{'s' if loose != 1 else ''} it uses)"
+                                if loose else "") + "; smaller or compressed textures usually save most"))
+
         want_memory = self.budget.max_mesh_mb > 0 or self.want_memory
         want_texel = self.budget.texel_density_max > 0
         if want_memory or want_texel:

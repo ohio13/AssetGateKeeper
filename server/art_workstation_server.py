@@ -1668,6 +1668,15 @@ def heal_rules(rules_path: str = "", rules_root: str = "") -> tuple:
     return agk.Budget(), agk.HealSettings(), "the gate's default budget (no rules.toml)"
 
 
+def rules_targets(rules_path: str = "", rules_root: str = "") -> tuple:
+    """The platforms the project's rules check against (``targets``), if any."""
+    path = Path(rules_path) if rules_path else Path(rules_root or ".") / agk.RULES_FILENAME
+    if not path.is_file():
+        return ()
+    document = agk.parse_rules(path)
+    return agk.resolve_targets(document, agk.read_target_names(document.get("targets")))
+
+
 _CHECK_CACHE: dict = {}
 
 
@@ -1713,7 +1722,7 @@ def check_asset(db_path: str | Path, data_dir: Path, asset_id: int,
     key = "|".join(key_parts)
     if key in _CHECK_CACHE:
         return _CHECK_CACHE[key]
-    gatekeeper = agk.Gatekeeper(budget)
+    gatekeeper = agk.Gatekeeper(budget, targets=rules_targets(rules_path, rules_root))
     verdict = gatekeeper.check(folder / asset["filename"])
     answer.update(checked=True, status=verdict.status, problems=list(verdict.problems),
                   warnings=[note for note in verdict.warnings if not note.startswith(HEAL_PREFIX)],

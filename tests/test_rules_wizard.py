@@ -68,20 +68,20 @@ def write_rules(name, answers):
 
 def preset_numbers(key):
     """What the test expects, read straight from the gate's tables (not the wizard's)."""
-    source = {"pc": "pc", "midrange": "midrange", "switch": "switch", "mobile": "mobile",
-              "vr": "vr", "n64": "n64"}.get(key)
+    source = key if key in agk.PLATFORM_PRESETS else None
     if source is None:                       # midrange: the built-in Budget defaults
         budget = agk.Budget()
         return {"character": budget.max_triangles, "prop": 8_000,
                 "slots": budget.max_material_slots, "edge": budget.max_texture_edge,
-                "influences": budget.max_bone_influences, "uv": budget.max_uv_channels}
+                "influences": budget.max_bone_influences, "uv": budget.max_uv_channels, "download": 0}
     entry = agk.PLATFORM_PRESETS[source]
     return {"character": entry["profile"]["max_triangles"],
             "prop": entry["document"]["tags"]["prop"]["max_triangles"],
             "slots": entry["profile"]["max_material_slots"],
             "edge": entry["profile"]["max_texture_edge"],
             "influences": entry["profile"]["max_bone_influences"],
-            "uv": entry["profile"]["max_uv_channels"]}
+            "uv": entry["profile"]["max_uv_channels"],
+            "download": entry["profile"].get("max_download_mb", 0)}
 
 
 #: Budget fields the wizard is allowed to set; every other one must stay default.
@@ -377,7 +377,7 @@ expect("no terminal and no answers file: refuses at once (exit 2), never hangs",
        and not (SCRATCH / "no-tty").exists(), refused.stderr[-300:])
 bad = run(SCRATCH / "bad", "--wizard-answers", answers_file("bad", {"platforms": ["ps9"]}))
 expect("an invalid answer: exit 2 naming the key and the choices",
-       bad.returncode == 2 and "platforms: 'ps9' is not one of: pc, midrange" in bad.stderr
+       bad.returncode == 2 and "platforms: 'ps9' is not one of: pc, ps5" in bad.stderr
        and not (SCRATCH / "bad" / "rules.toml").exists(), bad.stderr[-300:])
 broken = SCRATCH / "broken.json"
 broken.write_text("{engines: unreal}", encoding="utf-8")

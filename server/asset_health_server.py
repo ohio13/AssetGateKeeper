@@ -3766,6 +3766,8 @@ class Handler(BaseHTTPRequestHandler):
                     texture.pop(key, None)
             if not texture.get("normal_convention"):
                 texture.pop("normal_convention", None)
+        if not merged.get("targets"):
+            merged.pop("targets", None)
         if "severity" in submitted:
             tidy_severity(merged, submitted)
         # An empty "Check only" box means everything: no `include = []` line.
@@ -5219,6 +5221,7 @@ def validate_rules_document(document: dict) -> None:
     agk.Budget.from_mapping(document)              # unknown keys, bad numbers
     validate_tag_names(document)                   # a category must be matchable
     agk.build_tag_budgets(document)                # [tags.*] tables
+    agk.resolve_targets(document, agk.read_target_names(document.get("targets")))
     named = str(document.get("platform") or "").strip()
     if named:
         # apply_platform raises for an unknown name; that error is the point -

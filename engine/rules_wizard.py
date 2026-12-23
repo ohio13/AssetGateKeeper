@@ -96,8 +96,18 @@ class Platform:
 MIDRANGE_PROP_TRIANGLES = 8_000
 
 PLATFORMS: tuple[Platform, ...] = (
-    Platform("pc", "High-end PC / current console", "pc",
+    Platform("pc", "High-end PC", "pc",
              'the shipped "pc" target (8 GB+ VRAM, PBR with mip chains)', False, True),
+    Platform("ps5", "PlayStation 5 / Xbox Series", "ps5",
+             'the shipped "ps5" target (16 GB shared memory, for meshes not using Nanite)', False, True),
+    Platform("switch2", "Nintendo Switch 2", "switch2",
+             'the shipped "switch2" target (9 GB for games, 1080p handheld)', False, True),
+    Platform("steamdeck", "Steam Deck", "steamdeck",
+             'the shipped "steamdeck" target (1280x800, 16 GB shared memory)', False, True),
+    Platform("quest3", "Meta Quest 3", "quest3",
+             'the shipped "quest3" target (Meta: 1.3M-1.8M triangles a frame in a busy scene)', True, True),
+    Platform("web", "Web page or AR", "web",
+             'the shipped "web" target (Khronos 3D Commerce: 3 MB to download, 2K textures)', False, True),
     Platform("midrange", "Mid-range PC / last-gen console", "midrange",
              'the shipped "midrange" target (PS4 / Xbox One generation, PBR with mip chains)',
              False, True),
@@ -106,7 +116,7 @@ PLATFORMS: tuple[Platform, ...] = (
              False, True),
     Platform("mobile", "Mobile (phones, tablets)", "mobile",
              'the shipped "mobile" target', True, True),
-    Platform("vr", "VR headset", "vr",
+    Platform("vr", "VR headset (Quest 2 class)", "vr",
              'the shipped "vr" target: a standalone (Quest-class) headset draws every frame '
              "twice at 72-90 Hz (for PC-only VR, choose high-end PC instead)",
              True, True),
@@ -114,6 +124,14 @@ PLATFORMS: tuple[Platform, ...] = (
              'the shipped "n64" target (4 MB RDRAM, 4 KB texture memory)', True, False),
 )
 PLATFORM_BY_KEY = {platform.key: platform for platform in PLATFORMS}
+#: Other words an answer may use for a platform.
+PLATFORM_ALIASES = {
+    "pc": ("highend", "high"), "ps5": ("currentgen", "console", "xboxseries", "xbox"),
+    "switch2": ("nintendoswitch2",), "steamdeck": ("deck",), "quest3": ("metaquest3",),
+    "web": ("browser", "ar", "webgl"), "midrange": ("mid", "lastgen", "ps4", "xboxone"),
+    "switch": ("nintendoswitch",), "mobile": ("phone", "tablet", "android", "ios"),
+    "vr": ("quest", "quest2", "headset"), "n64": ("retro", "nintendo64"),
+}
 
 #: The kinds of asset that are meshes, and the [tags.*] name (= folder name) for each.
 MESH_KINDS = {"characters": "characters", "props": "props", "environment": "environment"}
@@ -136,14 +154,8 @@ QUESTIONS: tuple[Question, ...] = (
         Choice("other", "Other", ("none",)),
     ), ("other",), True),
     Question("platforms", "Which platforms must the assets run on?", tuple(
-        Choice(platform.key, platform.label, aliases) for platform, aliases in zip(PLATFORMS, (
-            ("highend", "high", "currentgen", "console", "ps5", "xboxseries"),
-            ("mid", "lastgen", "ps4", "xboxone"),
-            ("nintendoswitch",),
-            ("phone", "tablet", "android", "ios"),
-            ("quest", "headset"),
-            ("retro", "nintendo64"),
-        ))), ("pc",), True),
+        Choice(platform.key, platform.label, PLATFORM_ALIASES[platform.key])
+        for platform in PLATFORMS), ("pc",), True),
     Question("assets", "What kinds of asset are there?", (
         Choice("characters", "Characters", ("character", "creatures")),
         Choice("props", "Props", ("prop",)),
@@ -303,11 +315,12 @@ def platform_numbers(key: str) -> dict:
         tags = entry["document"]["tags"]
         return {"character": profile["max_triangles"], "prop": tags["prop"]["max_triangles"],
                 "slots": profile["max_material_slots"], "edge": profile["max_texture_edge"],
-                "influences": profile["max_bone_influences"], "uv": profile["max_uv_channels"]}
+                "influences": profile["max_bone_influences"], "uv": profile["max_uv_channels"],
+                "download": profile.get("max_download_mb", 0)}
     budget = agk.Budget()
     return {"character": budget.max_triangles, "prop": MIDRANGE_PROP_TRIANGLES,
             "slots": budget.max_material_slots, "edge": budget.max_texture_edge,
-            "influences": budget.max_bone_influences, "uv": budget.max_uv_channels}
+            "influences": budget.max_bone_influences, "uv": budget.max_uv_channels, "download": 0}
 
 
 def _main_kind(assets: Sequence[str]) -> str:
@@ -402,7 +415,7 @@ def answers_json(answers: dict) -> str:
 #: Bones one material section may use, by wizard platform (0 = no limit to
 #: budget). Unreal caps mobile at 75 and splits a larger section into extra
 #: draw calls; a standalone headset runs the mobile renderer.
-SECTION_BONES = {"mobile": 75, "vr": 75}
+SECTION_BONES = {"mobile": 75, "vr": 75, "quest3": 75}
 
 
 def _extra_checks(p: dict, answers: dict) -> list[str]:
@@ -506,13 +519,20 @@ def build_rules(answers: dict, folder: str = "<folder>", today: Optional[str] = 
     add("# Precedence: CLI flag > remote rules > [platforms.<name>] > this file > defaults.")
     add("")
 
+    if multi:
+        out.extend(_wrap("Every asset is checked against each of these in one run, and a failure names "
+                         "the platforms it is too much for (their numbers are in the [platforms.*] "
+                         "blocks below)."))
+        add("targets = [" + ", ".join(f'"{key}"' for key in platforms) + "]")
+        add("")
+
     # - budget - #
     add("# " + "-" * 75)
     add("# The budget every asset must fit")
     add("#")
     if multi:
-        out.extend(_wrap("A plain run checks the tightest limit of every platform you chose, so an "
-                         "asset that passes it ships on all of them. To check against one "
+        out.extend(_wrap("The tightest limit of every platform you chose, for the tools that check "
+                         "against one budget (the art tools' panels). To check against one "
                          "platform's own budget instead, add --platform with its name "
                          "(the [platforms.*] blocks further down), for example:"))
         example = next(k for k in reversed(platforms) if k != owner["triangles"])
@@ -612,7 +632,7 @@ def build_rules(answers: dict, folder: str = "<folder>", today: Optional[str] = 
     add("# " + "-" * 75)
     add("# Platforms: check against one with --platform <name>")
     if multi:
-        add("# (a plain run uses the tightest limits, above)")
+        add("# (a plain run checks all of them: targets, above)")
     add("# " + "-" * 75)
     for key in platforms:
         numbers_here = numbers[key]
@@ -627,6 +647,8 @@ def build_rules(answers: dict, folder: str = "<folder>", today: Optional[str] = 
         add(f"max_texture_edge = {numbers_here['edge']}")
         add(f"max_bone_influences = {numbers_here['influences']}")
         add(f"max_uv_channels = {numbers_here['uv']}")
+        if numbers_here["download"]:
+            add(f"max_download_mb = {numbers_here['download']:g}   # the model with every file it uses")
         if "skeleton" in p["checks"] and multi:
             per_section = SECTION_BONES.get(key, 0)
             add(f"[platforms.{key}.skeleton]")

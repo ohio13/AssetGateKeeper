@@ -53,6 +53,7 @@ Two consequences worth knowing before you debug anything:
 | `degenerate_epsilon` | float | 0.0 | optional extra: also flag any triangle at or below this area (world units squared); 0 = off |
 | `audit_transforms` | bool | false | report non-zero object transforms (review, not failure) |
 | `require_indexed` | bool | false | report non-indexed meshes |
+| `max_download_mb` | float | 0 (off) | web: the most a browser may fetch to show the model, counting the file and every texture and buffer it names. Khronos' 3D Commerce guidelines ask for 3 MB for one model in view and 500 KB in a banner (the `web` and `web-ad` presets) |
 | `size` | [min, max] | none | the model's real-world size: its largest side in metres, 0 for no limit on one side (`[0.3, 2.0]` for a crate). Usually set per category: `[tags.doors] size = [1.8, 3.0]`. A model outside it fails, and a unit mix-up that explains it is named (`100x too big: written in centimetres, read as metres?`) |
 | `units` | string | "m" | the unit of OBJ, PLY, STL and OFF files, which carry none: `"m"`, `"cm"`, `"mm"`, `"in"` or `"ft"`. glTF is metres; an FBX, USD, 3MF or Collada file says its own unit |
 | `size_check` | string | "warn" | without a `size`, a model whose largest side is under 1 mm or over 10 km gets a note: no real asset is that size. `"off"` turns the note off |
@@ -124,6 +125,7 @@ flipped_faces = "fail"
 | `triangles` `material_slots` `bone_influences` `uv_channels` `mesh_memory` | fail | a mesh over its budget |
 | `texture_size` `texture_memory` `texel_density` `n64_tmem` | fail | a texture over its budget, or outside the detail range |
 | `size` | fail | a model outside its real-world size range |
+| `download_size` | fail | a model whose download is over `max_download_mb` |
 | `naming` | **warn** | a name outside the convention |
 | `power_of_two` | **warn** | a texture size that is not a power of two. The presets for fixed-function machines (`n64` and its like) fail on it |
 | `base_colour` | **warn** | a base colour darker than coal or brighter than snow (sRGB 30 to 240) |
@@ -241,13 +243,35 @@ min_levels = 2
 ```
 
 Allowed keys: `max_triangles`, `max_material_slots`, `max_texture_edge`,
-`max_bone_influences`, `max_uv_channels`, plus nested `[mesh]`/`[texture]`
+`max_bone_influences`, `max_uv_channels`, `max_download_mb`, plus nested `[mesh]`/`[texture]`
 `[skeleton]` (`max_bones`, `max_bones_per_section`, `max_depth`; see
 [\[skeleton\]](#skeleton)), `[lod]` (`min_levels`, `max_ratio`) and
 `[collision]` (`max_hulls`, `max_hull_vertices`). `[tags.<name>]` takes the same
 nested tables, so a folder of small props can say `[tags.props.lod] min_levels = 1`.
 Switches (`[collision] require`, `[lightmap]`, `[skeleton] single_root`) stay
 project-wide.
+
+### Several platforms in one run: targets
+
+```toml
+targets = ["ps5", "switch2", "quest3"]      # at the top of the file, before any [table]
+```
+
+or `--targets ps5,switch2,quest3`, or the boxes on the Rules page. Each name is one
+of your own `[platforms.<name>]` tables, or a shipped preset (`--list-presets`).
+Every asset is checked once against your rules and once against each platform's
+numbers:
+
+```
+FAILED: Phones (mid-range): 41,000 triangles exceeds the 15,000 budget (+26,000); also over on Meta Quest 3 / 3S (26,000)   hero.glb  41,000 tris / 2 mat / fits ps5, switch2
+```
+
+The tightest platform speaks and the others are listed. For the budgets a platform
+sets, its numbers replace `[mesh]` and `[texture]`; a number that a `[tags.*]`
+category, an exception or a command-line flag sets for the file still counts as
+well. A mesh in a `prop` category gets the platform's prop number. `[severity]`
+decides whether being over fails or is a note. Asking for one platform with
+`--platform` or `--preset` checks that one only.
 
 Two rules:
 
