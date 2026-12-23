@@ -902,6 +902,25 @@ def read_fbx(path: Path, epsilon: float = 0.0, ratio: float = 1e-6) -> FbxSummar
         raise AssetError(f"could not read FBX ({type(exc).__name__}: {exc})") from exc
 
 
+def fbx_curves(path: Path) -> str:
+    """"5 NURBS curves" when an FBX holds shapes that are not polygons, else ""."""
+    if path.suffix.lower() not in FBX_SUFFIXES:
+        return ""
+    objects = _fbx_tree(path).get("Objects")
+    kinds: dict = {}
+    for node in objects.children if objects is not None else ():
+        if node.name == "Geometry":
+            kinds[_fbx_class(node)] = kinds.get(_fbx_class(node), 0) + 1
+    words = {"NurbsCurve": "NURBS curve", "NurbsSurface": "NURBS surface", "Nurb": "NURBS surface",
+             "Line": "line", "TrimNurbsSurface": "NURBS surface", "Patch": "patch"}
+    found: dict = {}
+    for kind, count in kinds.items():
+        if kind in words:
+            found[words[kind]] = found.get(words[kind], 0) + count
+    return " and ".join(f"{count} {word}{'es' if word == 'patch' and count > 1 else 's' if count > 1 else ''}"
+                        for word, count in found.items())
+
+
 def _fbx_reference_target(path: Path, candidates: tuple) -> Path:
     """Where an engine will look for an FBX texture: relative path, absolute path,
     then the bare filename next to the FBX (Unreal and Unity both fall back to it)."""
@@ -1473,7 +1492,13 @@ def _gltf_facts(path: Path, assumed_texture: int):
 
 
 def _gltf_posed_extent(path: Path):
-    """Size (x, y, z) of a glTF as placed, a skinned mesh as its bones pose it,
+    """Size (x, y, z) of a glTF as placed (gltf_bounds), or None."""
+    bounds = gltf_bounds(path)
+    return None if bounds is None else bounds[1] - bounds[0]
+
+
+def gltf_bounds(path: Path):
+    """(lowest, highest corner) of a glTF as placed, a skinned mesh as its bones pose it,
     or None when it cannot be read this way (Draco, or damage).
 
     glTF ignores a skinned mesh's own node: its joints place every vertex. The
@@ -1533,7 +1558,7 @@ def _gltf_posed_extent(path: Path):
     except (AssetError, IndexError, KeyError, OSError, TypeError, ValueError) as exc:
         LOG.debug("%s: posed size not read (%s)", path.name, exc)
         return None
-    return high - low if np.isfinite(low).all() else None
+    return (low, high) if np.isfinite(low).all() else None
 
 
 #: Unit mix-ups: (factor, smaller unit, larger unit). Numbers written in the

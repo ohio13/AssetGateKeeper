@@ -315,7 +315,8 @@ try:
     narrow = agk.build_naming_pattern(("_Albedo",))
     expect("a studio list still narrows it", not narrow.search("rock_Normal") and narrow.search("rock_albedo"))
     expect("the FAILED line lists a few and counts the rest",
-           agk.describe_suffixes(agk.Budget().texture_suffixes).endswith("and 34 more"))
+           agk.describe_suffixes(agk.Budget().texture_suffixes).endswith(
+               f"and {len(agk.Budget().texture_suffixes) - 6} more"))
 
     print("8. Mesh names: one optional rule, the same in the gate and every DCC")
     document, blob = gltf_document(TRIANGLE, indices=[0, 1, 2])

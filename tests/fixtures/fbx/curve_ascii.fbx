@@ -1,0 +1,22 @@
+; FBX 7.4.0 project file
+; Written by hand for tests/test_refinements.py: two curves and no polygons.
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Geometry: 1000, "Geometry::", "NurbsCurve" {
+		Order: 4
+	}
+	Geometry: 1001, "Geometry::", "NurbsCurve" {
+		Order: 4
+	}
+	Model: 100, "Model::Path", "NurbsCurve" {
+		Version: 232
+	}
+}
+Connections:  {
+	C: "OO",1000,100
+	C: "OO",1001,100
+	C: "OO",100,0
+}

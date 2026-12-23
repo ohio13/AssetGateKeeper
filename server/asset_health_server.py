@@ -1178,13 +1178,33 @@ _RULES: tuple[tuple[str, str], ...] = (
     (r"triangles exceeds", "Triangle budget"),
     (r"material slots", "Material slots"),
     (r"power of two", "Non-power-of-two"),
-    (r"standard suffix", "Texture naming"),
-    (r"maximum resolution|exceeds the .* maximum", "Texture resolution"),
-    (r"bone weights", "Bone influences"),
+    (r"exceeds the \d+ influence", "Bone influences"),
     (r"UV channels", "UV channels"),
     (r"degenerate", "Degenerate triangles"),
     (r"extension but is actually", "Mislabeled format"),
+    (r"standard suffix|naming convention|naming rules|mesh name|_[A-Za-z]+ prefix", "Naming"),
+    (r"missing reference|another computer", "Missing files"),
+    (r"outside the project folder", "Files outside the project"),
+    (r"largest side", "Real-world size"),
+    (r"budget for the web|download", "Download size"),
+    (r"no bone moves|bone weights do not add", "Skin weights"),
+    (r"not (a )?numbers?\b", "Corrupt vertices"),
+    (r"collision|\bU(CX|BX|SP|CP)_", "Collision"),
+    (r"\bLOD", "LODs"),
+    (r"lightmap", "Lightmap UVs"),
+    (r"pixels? per metre|px/m|texel", "Texel density"),
+    (r"\bclips?\b|keys a second", "Animation"),
+    (r"\bbones?\b(?! weights)", "Skeleton"),
+    (r"base colour", "Base colour"),
+    (r"validator", "glTF validator"),
+    (r"\bMB\b", "Memory"),
+    (r"maximum resolution|exceeds the .* maximum", "Texture resolution"),
     (r"could not read|unreadable", "Unreadable file"),
+    (r"^animated \(", "Animated images"),
+    (r"Draco|meshopt", "Compression"),
+    (r"green (reads|points)|normal vectors|into the surface \(blue|normal map, but", "Normal maps"),
+    (r"\((occlusion|metallic|roughness)\)|channels were not packed", "Packed masks"),
+    (r"faces?\b|normals|vert(ex|ices)|\bUVs?\b|inside out|\bedges?\b", "Mesh health"),
 )
 _RULES_COMPILED = tuple((re.compile(pattern, re.IGNORECASE), label) for pattern, label in _RULES)
 
@@ -1654,13 +1674,20 @@ h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
 .sub { color: var(--muted); font-size: 13px; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
      color: var(--muted); margin: 32px 0 10px; font-weight: 600; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+a { color: var(--accent); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
          gap: 12px; margin-top: 22px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 16px; }
 .card .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; }
 .card .v { font-size: 30px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .v.good { color: var(--good); } .v.bad { color: var(--bad); } .v.accent { color: var(--accent); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.head a { font-size: 13px; }
+button.send { font: inherit; font-size: 12.5px; color: var(--text); background: #0c1017; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; white-space: nowrap; }
+button.send:hover:not(:disabled), button.send:focus-visible { border-color: var(--accent); color: var(--accent); }
+button.send:disabled { opacity: .65; cursor: default; } button.send.done { color: var(--good); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em;
      color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; }
@@ -1688,8 +1715,10 @@ nav a:hover { text-decoration: underline; }
 a.asset-link { color: var(--text); text-decoration: none; border-bottom: 1px dotted var(--muted); }
 a.asset-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 nav .chips { color: var(--muted); font-size: 12px; letter-spacing: 0.02em; }
-details.textures { margin-top: 12px; } details.textures > summary { cursor: pointer; font-weight: 600; }
-details.notes { margin-top: 12px; } details.notes > summary { cursor: pointer; font-weight: 600; }
+details.panel { margin-top: 12px; }
+details.panel > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 12px 16px; }
+details.panel > summary .chips { color: var(--muted); font-weight: 400; }
+details.panel[open] > summary { border-bottom: 1px solid var(--line); }
 .why.note, .why .note { color: #e0af68; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 """
@@ -2235,11 +2264,13 @@ def render_analytics_page(db_path, project_id: int | None = None,
 
 def render_dashboard(db_path: str | Path, project_id: int | None = None,
                      project_name: str | None = None, warn: str = "",
-                     refresh: int = 0) -> str:
+                     refresh: int = 0, rules: dict | None = None) -> str:
+    """``rules``: the budget of the rules file in use, for a dashboard with no
+    server projects. Its planner needs one, so the link goes to the Rules page."""
     stats = totals(db_path, project_id)
     shame = wall_of_shame(db_path, project_id=project_id, kind="models")
     tops = bottlenecks(db_path, project_id=project_id)
-    budget = budget_for_project(db_path, project_id)
+    budget = rules or budget_for_project(db_path, project_id)
     # Say it on the page, not just in the console: a demo pass rate that looks
     # like yours is the most expensive kind of confusion this tool can cause.
     demo_rows = demo_row_count(db_path)
@@ -2252,7 +2283,10 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
     ) if demo_rows else ""
     generated = _utc_now()
     scope = f"project: {_e(project_name)}" if project_name else "all projects"
-    planner_href = "/budget-planner" + (f"?project_id={project_id}" if project_id else "")
+    planner_href, planner_name = "/budget-planner" + (f"?project_id={project_id}" if project_id else ""), \
+        "Budget planner"
+    if rules is not None:
+        planner_href, planner_name = "/admin", "Rules &amp; budgets"
     analytics_href = "/analytics" + (f"?project_id={project_id}" if project_id else "")
 
     rate = stats["pass_rate"]
@@ -2309,7 +2343,7 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
     if texture_shame:
         shame_html += (
             f"<details class=\"panel textures\"><summary>Textures that failed "
-            f"<span class=\"chips\">({len(texture_shame)})</span> &middot; "
+            f"({len(texture_shame)}) &middot; "
             f"<a href=\"/audit/full?kind=textures\">all textures</a></summary>"
             f"{shame_table(texture_shame)}</details>")
 
@@ -2322,13 +2356,13 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
     for entry in recent:
         passed_rows.append(
             "<tr>"
-            f"<td>{_e((entry.get('received_at') or '')[:16])}</td>"
-            f"<td><a class=\"asset-link\" href=\"{_e(asset_page_href(entry))}\">"
+            f"<td class=\"who mono\">{_e((entry.get('received_at') or '')[:19].replace('T', ' '))}</td>"
+            f"<td class=\"name\"><a class=\"asset-link\" href=\"{_e(asset_page_href(entry))}\">"
             f"{_e(entry.get('filename') or '')}</a></td>"
             f"<td class=\"act\">{_send_button(entry)}</td>"
             "</tr>")
     passed_html = (
-        '<div class="panel"><h2>Recently passed - worth a look anyway</h2>'
+        '<h2>Recently passed - worth a look anyway</h2><div class="panel">'
         '<table><thead><tr><th style="width:150px">When</th><th>Asset</th>'
         '<th style="width:170px">Action</th></tr></thead><tbody>'
         + "".join(passed_rows) + "</tbody></table></div>") if passed_rows else ""
@@ -2351,8 +2385,8 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
             "</tr>")
     noted_html = (
         f"<details class=\"panel notes\"{' open' if not shame else ''}><summary>Passed with notes "
-        f"<span class=\"chips\">({len(noted)})</span> &middot; the gate passed these but "
-        "something is worth a look (a normal map's green, a packed mask, an animated GIF)</summary>"
+        f"({len(noted)}) <span class=\"chips\">&middot; the gate let these through, but something is "
+        "worth a look</span></summary>"
         "<table><thead><tr><th style=\"width:150px\">When</th><th style=\"width:290px\">Asset</th>"
         "<th>Notes</th><th style=\"width:170px\">Action</th></tr></thead><tbody>"
         + "".join(noted_rows) + "</tbody></table></details>") if noted_rows else ""
@@ -2396,7 +2430,7 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
   {f'<div class="notice err" style="display:block">{_e(warn)}</div>' if warn else ''}
   <nav>
     <a href="{analytics_href}">Analytics &rarr;</a>
-    <a href="{planner_href}">Budget planner &rarr;</a>
+    <a href="{planner_href}">{planner_name} &rarr;</a>
     <span class="chips">tris &le; {budget['max_triangles']:,} &nbsp;|&nbsp;
       texture &le; {budget['max_texture_edge']}px &nbsp;|&nbsp;
       materials &le; {budget['max_material_slots']} &nbsp;|&nbsp;
@@ -2410,11 +2444,12 @@ def render_dashboard(db_path: str | Path, project_id: int | None = None,
     <div class="card"><div class="k">Failed</div><div class="v bad">{stats['failed']:,}</div></div>
     <div class="card"><div class="k">Pass rate</div><div class="v {rate_class}">{rate}%</div></div>
     <div class="card"><div class="k">Healed (opt-in)</div><div class="v">{stats['healed']:,}</div></div>
-    <div class="card"><div class="k">Passed with notes</div><div class="v{' accent' if noted else ''}">{len(noted):,}{'+' if len(noted) >= NOTES_LIMIT else ''}</div></div>
+    <div class="card"><div class="k">With notes</div><div class="v{' accent' if noted else ''}">{len(noted):,}{'+' if len(noted) >= NOTES_LIMIT else ''}</div></div>
     <div class="card"><div class="k">Workstations</div><div class="v">{stats['hosts']:,}</div></div>
   </div>
 
-  <h2>Recent failures - last {min(len(shame), WALL_OF_SHAME_LIMIT)}</h2><span class='sub' style='margin-left:10px;font-weight:400'><a href='/audit/full'>all verdicts</a>  <a href='/audit/passes'>all passes</a></span>
+  <div class="head"><h2>Recent failures - last {min(len(shame), WALL_OF_SHAME_LIMIT)}</h2>
+    <a href='/audit/full'>all verdicts</a> <a href='/audit/passes'>all passes</a></div>
   {shame_html}
 {noted_html}
 {passed_html}
@@ -3128,16 +3163,29 @@ class Handler(BaseHTTPRequestHandler):
             refresh = max(0, min(int(raw_refresh), MAX_REFRESH_SECONDS))
         except (TypeError, ValueError):
             refresh = 0
-        body = render_dashboard(db_path, project_id, name, refresh=refresh).encode("utf-8")
+        body = render_dashboard(db_path, project_id, name, refresh=refresh, rules=self._own_rules()
+                                if identity["role"] == "open" else None).encode("utf-8")
         self._send(200, body, "text/html; charset=utf-8")
+
+    def _own_rules(self) -> dict:
+        """The budget of the rules file this dashboard's project uses. The page used to
+        show the shipped defaults whatever the project had set (23 Dec 2026)."""
+        try:
+            path = self._rules_path()
+            budget = agk.load_rules(path)[0] if path.is_file() else agk.Budget()
+        except Exception:                 # a broken rules file: the Rules page says why
+            return dict(DEFAULT_BUDGET_ROW)
+        return dict(DEFAULT_BUDGET_ROW, max_triangles=budget.max_triangles,
+                    max_material_slots=budget.max_material_slots, max_texture_edge=budget.max_texture_edge)
 
     def _planner(self, identity: dict) -> None:
         if identity["role"] == "denied":
             self._forbid(401, "Unauthorised", "The budget planner needs a project or admin token.")
             return
         if identity["role"] == "open":
-            self._forbid(403, "No projects yet",
-                         "Create one on the server: --add-project <name>")
+            self._forbid(403, "The planner needs a server project",
+                         "It sets budgets for a project shared by a studio (asset-health --add-project NAME). "
+                         "For the project on this PC, set them on the Rules page: /admin")
             return
         project_id, error = self._scope(identity)
         if error is not None:
@@ -4794,7 +4842,7 @@ def asset_history(db_path: str | Path, filepath: str = "", filename: str = "",
 
     Matched by the file's path (slashes and letter case ignored, as on
     Windows); a verdict sent with no path is matched by name only when the page
-    was asked for by name."""
+    was asked for by name. A name that belongs to one file only is that file."""
     if filepath:
         where, params = ("lower(replace(filepath, char(92), '/')) = ?", [_norm_path(filepath)])
     elif filename:
@@ -4815,8 +4863,15 @@ def asset_history(db_path: str | Path, filepath: str = "", filename: str = "",
                     "SELECT message FROM problems WHERE verdict_id = ? ORDER BY id",
                     (row["id"],)).fetchall()]
                 row["warnings"] = verdict_warnings(connection, row["id"])
+            if not rows and filename and not filepath:
+                paths = {_norm_path(row["filepath"]) for row in connection.execute(
+                    "SELECT DISTINCT filepath FROM verdicts WHERE lower(filename) = ?",
+                    (str(filename).lower(),)).fetchall()}
+                filepath = paths.pop() if len(paths) == 1 else ""
     except STORAGE_ERRORS:
         return []
+    if not rows and filename and filepath:
+        return asset_history(db_path, filepath, "", project_id, limit)
     return rows
 
 
@@ -4834,6 +4889,8 @@ MAP_WORDS = (
     ("arm", "packed mask (occlusion, roughness, metallic)"),
     ("rma", "packed mask (roughness, metallic, occlusion)"),
     ("mra", "packed mask (metallic, roughness, occlusion)"),
+    ("metallicroughness", "metallic and roughness"), ("roughnessmetallic", "metallic and roughness"),
+    ("occlusionroughnessmetallic", "packed mask (occlusion, roughness, metallic)"),
     ("maskmap", "packed mask (Unity MaskMap)"), ("mask", "mask"),
     ("d", "base colour"), ("bc", "base colour"), ("n", "normal map"), ("e", "emissive"),
     ("r", "roughness"), ("m", "metallic"), ("h", "height"),

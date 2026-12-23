@@ -507,8 +507,23 @@ function showHint(title, body) {
   $("viewport-hint").style.display = "";
 }
 
+/* The box around an object as it is drawn. A skinned mesh is where its bones put
+ * it, and three.js works that out once, from bones it has not placed yet: a
+ * character opened zoomed in on its legs, and Scale gave a size nobody could see
+ * (23 Dec 2026). So the bones are placed first, and the mesh measured again. */
+function boxOf(object) {
+  object.updateWorldMatrix(true, false);
+  object.updateMatrixWorld(true);          // updateWorldMatrix alone leaves the skin's bind matrix stale
+  object.traverse((node) => {
+    if (!node.isSkinnedMesh) return;
+    node.computeBoundingBox();
+    node.computeBoundingSphere();          // decides when it is off screen
+  });
+  return new THREE.Box3().setFromObject(object);
+}
+
 function frameObject(object) {
-  const box = new THREE.Box3().setFromObject(object);
+  const box = boxOf(object);
   if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
@@ -847,7 +862,7 @@ function drawNormals() {
   const object = state.sceneObjects.model;
   if (!state.normals || !object) return;
   object.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(object);
+  const box = boxOf(object);
   const length = box.getSize(new THREE.Vector3()).length() * 0.02 || 0.02;
   const points = [];
   const p = new THREE.Vector3(), n = new THREE.Vector3();
@@ -875,7 +890,7 @@ function drawNormals() {
 }
 
 function sizeOf(object) {
-  return new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3());
+  return boxOf(object).getSize(new THREE.Vector3());
 }
 
 function drawScale() {
@@ -886,7 +901,7 @@ function drawScale() {
   grid.visible = !state.scale;
   const object = state.sceneObjects.model;
   if (!state.scale || !object) return;
-  const box = new THREE.Box3().setFromObject(object);
+  const box = boxOf(object);
   const size = box.getSize(new THREE.Vector3());
   const group = new THREE.Group();
   const skin = new THREE.MeshStandardMaterial({ color: 0x9ea3ad, roughness: 0.8 });
@@ -1064,7 +1079,7 @@ async function refreshAssets() {
         + `unmeasured ${escapeHtml(suffix)}</span>`
       : asset.kind === "texture"
         ? `texture  ${escapeHtml((asset.analyse_note || "").replace(/ texture$/, ""))}`
-        : `${fmt(asset.triangle_count)} tris  ${fmt(asset.vertex_count)} verts  `
+        : `${fmt(asset.triangle_count)} tris · ${fmt(asset.vertex_count)} verts · `
           + `${asset.material_slots} mat${heavy}`;
     // Straight from AssetHealth: reviewers should never have to open the
     // dashboard in another tab to know what they are looking at.
@@ -1075,7 +1090,7 @@ async function refreshAssets() {
     element.innerHTML =
       `<div class="name">${verdict}${escapeHtml(asset.filename)}</div>`
       + `<div class="meta">${geometry}</div>`
-      + `<div class="meta">${asset.lod_count} LOD  ${asset.note_count} note`
+      + `<div class="meta">${asset.lod_count} LOD · ${asset.note_count} note`
       + `${asset.note_count === 1 ? "" : "s"}`
       + (asset.version_count > 1 ? `  <span class="ver">v${asset.version}</span>` : "")
       + (asset.review_status ? `  <span class="review-chip ${escapeHtml(asset.review_status)}">`
@@ -1088,11 +1103,11 @@ async function refreshAssets() {
   // Measured and unverified are reported apart: the triangle total only covers
   // assets something actually counted, so it can never look artificially cheap.
   const unmeasured = stats.unverified
-    ? `  ${stats.unverified} unmeasured (not in the tri total)` : "";
-  const broken = stats.broken ? `  ${stats.broken} broken` : "";
+    ? ` · ${stats.unverified} unmeasured (not in the tri total)` : "";
+  const broken = stats.broken ? ` · ${stats.broken} broken` : "";
   $("stats").textContent =
-    `${stats.assets} asset${stats.assets === 1 ? "" : "s"}  ${fmt(stats.triangles)} tris  `
-    + `${stats.lods} LOD${stats.lods === 1 ? "" : "s"}  `
+    `${stats.assets} asset${stats.assets === 1 ? "" : "s"} · ${fmt(stats.triangles)} tris · `
+    + `${stats.lods} LOD${stats.lods === 1 ? "" : "s"} · `
     + `${stats.notes} note${stats.notes === 1 ? "" : "s"}${unmeasured}${broken}`;
 }
 
@@ -1586,7 +1601,7 @@ function updateReadout() {
   const tris = lod ? lod.triangle_count : asset.triangle_count;
   const verts = lod ? lod.vertex_count : asset.vertex_count;
   const share = lod && asset.triangle_count
-    ? `${(tris / asset.triangle_count * 100).toFixed(1)}% of source` : "source";
+    ? `${(tris / asset.triangle_count * 100).toFixed(1)}% of source` : "";
   const geometry = asset.kind === "broken"
     ? "<span>broken - cannot be read</span>"
     : asset.kind === "unverified"
@@ -1594,7 +1609,7 @@ function updateReadout() {
     : asset.kind === "texture"
       ? `<span>${escapeHtml(asset.analyse_note || "texture")}</span>`
     : `<span>${fmt(tris)} tris</span><span>${fmt(verts)} verts</span>`
-      + `<span>${share}</span>`;
+      + (share ? `<span>${share}</span>` : "");
   const lodNote = !lod ? ""
     : (lod.origin === "uploaded" ? "<span>your LOD (uploaded)</span>"
       : lod.engine === "shippable"
@@ -1616,7 +1631,7 @@ function updateReadout() {
   $("readout").innerHTML =
     `<span>${state.level === "source" ? "source" : state.level}</span>`
     + geometry + lodNote + inspect
-    + `<span>uploaded ${asset.uploaded_at.replace("T", " ")}</span>`
+    + `<span>uploaded ${escapeHtml(asset.uploaded_at.slice(0, 16).replace("T", " "))}</span>`
     + `<span>by ${escapeHtml(asset.uploader || "unknown")}</span>`;
 }
 
@@ -2364,12 +2379,12 @@ $("collision-derive").addEventListener("click", async () => {
     if (!model) return;
     model.updateMatrixWorld(true);
     if (kind === "box") {
-      const box = new THREE.Box3().setFromObject(model);
+      const box = boxOf(model);
       data = { min: box.min.toArray(), max: box.max.toArray() };
     } else if (kind === "sphere") {
       // The bounding sphere of the box - half its diagonal - so the proxy
       // contains the mesh. Half the largest side left a cube's corners outside.
-      const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+      const sphere = boxOf(model).getBoundingSphere(new THREE.Sphere());
       data = { center: sphere.center.toArray(), radius: sphere.radius };
     } else {
       // Send the points that reach furthest in 64 directions, in world space.
@@ -3012,7 +3027,7 @@ async function compareWith(mode) {
     });
     object.traverse((node) => { if (node.isMesh) node.material = ghost; });
     if (mode === "side") {
-      const box = new THREE.Box3().setFromObject(state.sceneObjects.model);
+      const box = boxOf(state.sceneObjects.model);
       const width = box.getSize(new THREE.Vector3()).x || 1;
       object.position.x -= width * 1.5;
     }
@@ -3020,8 +3035,8 @@ async function compareWith(mode) {
     state.sceneObjects.ghost = object;
     if (mode === "side") {
       // frameObject frames what it is given: hand it a box around both models.
-      const frame = new THREE.Box3().setFromObject(state.sceneObjects.model)
-        .union(new THREE.Box3().setFromObject(object));
+      const frame = boxOf(state.sceneObjects.model)
+        .union(boxOf(object));
       const proxy = new THREE.Mesh(new THREE.BoxGeometry(...frame.getSize(new THREE.Vector3()).toArray()));
       proxy.position.copy(frame.getCenter(new THREE.Vector3()));
       frameObject(proxy);

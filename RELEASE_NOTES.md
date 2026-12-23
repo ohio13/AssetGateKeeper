@@ -73,6 +73,7 @@ Workstation data from alpha 1 are kept and upgraded on the first start.
 * **An asset page** on the dashboard: numbers, history, notes, textures and sign-offs.
 * **Passed with notes** has its own panel, and textures are listed apart from models.
 * **A new version keeps the textures it still needs** when only the model was sent.
+* **Characters are framed and measured as their bones pose them.**
 * **The Rules page** has the new checks, platforms, severities, Browse… and folders.
 
 ## New in the plug-ins
@@ -97,6 +98,20 @@ The full development notes for each change, with what was measured, are in
 [RELEASE_NOTES.md](https://github.com/ohio13/AssetGateKeeper/blob/main/RELEASE_NOTES.md).
 
 # v0.1.0-alpha.2 in detail (development notes, newest first)
+
+* **The pages, looked at with real files in them (23 Dec).**
+  * *Workstation:* a character opened zoomed in on its legs, and **Scale** gave a size
+    nobody could see: it was measured before its bones were placed. It is now framed,
+    measured and boxed as it is drawn; the collision box also fits posed characters and
+    compressed (quantised) models.
+  * *Dashboard:* it shows the project's own budget (it always said 50,000 triangles), and
+    links to the Rules page instead of a planner that only works with server projects.
+    Missing files, skin weights, collision and the rest have their own bars under **Top
+    bottlenecks** instead of "Other". Links and buttons are readable.
+  * *Analytics:* weeks are ISO weeks on SQLite too; one page called one day W51 and W52.
+  * *Rules page:* the rules fill both columns; "Warn" is called "Note" everywhere.
+  * An FBX of NURBS curves says so, not "corrupt export". `_roughnessMetallic`, as
+    Microsoft and Khronos name it, is a known texture name.
 
 * **What checking 2,000 real files with default settings found (23 Dec).**
   * *Faster.* Each image is decoded once and its answer kept for the

@@ -30,7 +30,7 @@ from agk_gate.config import (
 from agk_gate.readers import (
     _bare_name, build_naming_pattern, count_degenerate_triangles, count_material_slots,
     count_triangles, count_uv_channels, _describe_unexpected, embedded_texture_sizes,
-    FBX_COLLISION_PREFIXES, _fbx_reference_target, FBX_SUFFIXES, gltf_triangle_counts,
+    fbx_curves, FBX_COLLISION_PREFIXES, _fbx_reference_target, FBX_SUFFIXES, gltf_triangle_counts,
     gltf_undecodable_compression, gltf_uses_draco, HULL_CONCAVITY_TOLERANCE, hull_shape,
     is_power_of_two, lightmap_facts, lod_chains_by_name, max_bone_influences, measure_texture,
     mesh_facts, mesh_name_problem, mesh_size, _metres, _name_list, obj_colour_source, _ordinal, _percent,
@@ -1180,7 +1180,10 @@ class Gatekeeper:
             if is_animation_only(path):
                 metrics[0] = "animation only"
             else:
-                problems.append("mesh contains no triangles (empty or corrupt export)")
+                curves = fbx_curves(path)
+                problems.append("mesh contains no triangles (empty or corrupt export)" if not curves else
+                                f"mesh contains no triangles: it holds only {curves}, which engines do not import; "
+                                "convert them to polygons and export again")
         else:
             nanite = self.budget.nanite and _nanite_applies(path)
             limit = self.budget.nanite_max_triangles if nanite else self.budget.max_triangles

@@ -88,7 +88,7 @@ def packed_layout(path: Path) -> Optional[tuple]:
 
 #: Maps that hold roughness, by the last part of their name.
 _ROUGHNESS_NAMES = {"roughness", "rough", "orm", "arm", "rma", "mra", "occlusionroughnessmetallic",
-                    "metallicroughness", "aorm"}
+                    "metallicroughness", "roughnessmetallic", "aorm"}
 
 
 def engine_map_note(path: Path, budget) -> str:
