@@ -222,6 +222,7 @@ Run `asset-gatekeeper --help` for this list on your build.
 | `--audit-transforms` | flag unbaked transforms, uncentred pivots, triangle soup |
 | `--require-indexed` | also *fail* unindexed geometry (implies the audit) |
 | `--preset NAME` | shipped preset: `ps5`, `switch2`, `quest3`, `phone`, `web`... (`--list-presets`) |
+| `--compare-to OLD` | what changed since an older file or a Git revision |
 | `--targets NAMES` | several platforms in one run: `ps5,switch2,quest3` |
 | `--platform NAME` | apply `[platforms.<NAME>]` from `rules.toml` |
 | `--rules PATH` | use this file instead of `<folder>/rules.toml` (TOML or JSON) |

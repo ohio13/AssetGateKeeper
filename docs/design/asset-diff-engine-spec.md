@@ -1,6 +1,9 @@
 # Asset Diff Engine — specification (memory bank)
 
-**Status:** design only. No code in this repository implements it yet.
+**Status:** partly built (23 Dec 2026): `agk_gate/compare.py` compares two files when
+asked (the Workstation's versions, `--compare-to`). It needs no stored signatures, so
+the tables of section 3 were not made. Not built: the history across commits, and the
+silhouettes of section 7.
 **Scope:** the next subsystem *after* the gate, the healer and AssetHealth.
 **Owner:** pipeline engineering.
 

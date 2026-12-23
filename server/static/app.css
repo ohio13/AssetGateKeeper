@@ -305,6 +305,11 @@ body.rules-open { --rail: 430px; }
 .version-row .tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line);
   border-radius: 4px; padding: 0 4px; }
 .version-delta { font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+.version-changes { font-size: 12px; margin-top: 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.version-changes ul { margin: 4px 0 6px; padding-left: 16px; }
+.changes-head { font-weight: 600; }
+.changes-checks { color: var(--muted); margin-top: 4px; }
+.changes-picture { display: block; width: 100%; margin-top: 6px; border-radius: 4px; }
 .compare-tools { display: flex; gap: 6px; margin-top: 8px; }
 .source-link { display: flex; gap: 6px; align-items: center; margin-top: 8px; min-width: 0; }
 .source-link code { font-size: 11px; overflow-wrap: break-word; min-width: 0; flex: 1; }

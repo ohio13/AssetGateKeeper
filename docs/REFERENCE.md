@@ -911,6 +911,7 @@ python asset_gatekeeper.py [folder] [options]
 | `--follow-symlinks` | Descend into symlinked/junctioned folders, with a loop guard (off by default: a link re-counts a tree) |
 | `--rules PATH` | Use a specific rules file instead of `<folder>/rules.toml` |
 | `--preset NAME` | Apply a shipped platform preset (`--list-presets`); beats `rules.toml`, loses to an explicit numeric flag |
+| `--compare-to OLD` | Say what changed in one asset since an older file or a Git revision: shape, UVs, materials, textures, rig, clips, size, and findings fixed or new |
 | `--targets NAMES` | Check against several platforms in one run (`ps5,switch2,quest3`: presets or your own `[platforms.*]`); each finding names the platforms it is too much for |
 | `--remote-rules URL` | Fetch the budget from a central endpoint, cached offline as `.rules.cache.json` |
 | `--telemetry-url URL` | POST every verdict to this endpoint (2 s timeout, never blocks) |

@@ -700,6 +700,13 @@ with sync_playwright() as playwright:
     expect("the depot path and changelist are shown, with a copy button",
            page.locator("#source-text").get_attribute("data-raw") == "//depot/Art/vase.obj @502"
            and page.locator("#source-copy").is_visible(), page.locator("#source-text").get_attribute("data-raw"))
+    page.wait_for_selector("#version-changes .changes-head", timeout=15000)
+    changes_text = page.locator("#version-changes").inner_text()
+    expect("... and, read from the two files, what the artist changed",
+           "Since v1: changed: shape" in changes_text
+           and "triangles 2,208 to 2,209 (+1)" in changes_text, changes_text)
+    if "--shots" in sys.argv:
+        page.locator("#version-list").screenshot(path=str(WORK / "changes.png"))
     page.click("#compare-overlay")
     page.wait_for_function("() => document.getElementById('status').textContent.includes('wireframe over')",
                            timeout=15000)

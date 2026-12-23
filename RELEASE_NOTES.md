@@ -1,5 +1,13 @@
 # Unreleased (on `main`)
 
+* **What changed since the last version (23 Dec).** Open a new version in the Art
+  Workstation and it says what the artist did: which part changed shape, by how much
+  and over how much of its surface; UVs, normals, materials, textures (inside the
+  model too), bones, clips and size; and which findings are fixed or new. A texture
+  shows before, after and where they differ. A file that was only saved again says so,
+  whatever its bytes. `asset-gatekeeper hero.glb --compare-to HEAD~1` answers the same
+  against Git, or against an older file.
+
 * **Animation and rigs (23 Dec).** The gate reads the clips of FBX and glTF files and
   notes a clip in which nothing moves, an empty take beside the real one, two clips
   of one name, and a loop that does not close. A new `[animation]` table limits

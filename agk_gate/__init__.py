@@ -13,6 +13,7 @@ parts define, as the single file did. The parts, in import order:
 * ``materials`` - the images each material uses, judged by their slot
 * ``engine_settings`` - Unity .meta and Godot .import files, Khronos' glTF validator
 * ``gate``    - the Gatekeeper and its checks (references, PBR, LODs, collision)
+* ``compare`` - what changed between two versions of an asset
 * ``audit``   - naming suggestions, the repository audit, enterprise helpers
 * ``report``  - the Reporter, telemetry, notifications, the skipped-files line
 * ``cli``     - watching, the verdict cache, CI reports, build_parser() and main()
