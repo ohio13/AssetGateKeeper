@@ -112,7 +112,7 @@ HEADER_ONLY_TEXTURES = frozenset({".exr", ".ktx2", ".ktx", ".hdr"})
 DEFAULT_TEXTURE_SUFFIXES: tuple[str, ...] = (
     "_Albedo", "_BaseColor", "_Diffuse", "_Color",
     "_Normal", "_Roughness", "_Metallic", "_Metalness",
-    "_ORM", "_ARM", "_MetallicRoughness", "_OcclusionRoughnessMetallic",
+    "_ORM", "_ARM", "_MetallicRoughness", "_RoughnessMetallic", "_OcclusionRoughnessMetallic",
     "_MetallicSmoothness", "_MaskMap", "_Smoothness",
     "_AO", "_AmbientOcclusion", "_Occlusion",
     "_Emissive", "_Emission", "_Height", "_Displacement", "_Bump",
@@ -158,7 +158,7 @@ NAMING_PRESETS: dict[str, dict[str, tuple[str, ...]]] = {
                                    "_MetallicSmoothness", "_MaskMap", "_Smoothness", "_NormalMap",
                                    "_DetailMask", "_ORM", "_ARM") + COMMON_MAP_WORDS},
     # The glTF material slots, as Khronos samples and Blender's exporter name them.
-    "gltf": {"texture_suffixes": ("_baseColor", "_metallicRoughness", "_normal", "_occlusion",
+    "gltf": {"texture_suffixes": ("_baseColor", "_metallicRoughness", "_roughnessMetallic", "_normal", "_occlusion",
                                   "_emissive", "_ORM", "_transmission", "_clearcoat", "_sheen")
                                  + COMMON_MAP_WORDS},
     # Adobe Substance 3D Painter's export presets.

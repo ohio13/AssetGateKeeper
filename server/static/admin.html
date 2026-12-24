@@ -123,10 +123,10 @@
     <label class="wide">Check only (one pattern per line, relative to the project;
       empty = everything)
       <textarea id="scope-include" rows="3" spellcheck="false"
-        placeholder="MM_Assets/**&#10;Characters/MM_*/**"></textarea>
+        placeholder="Characters/**&#10;Props/Final_*/**"></textarea>
     </label>
     <p class="help">A pattern with no <code>/</code> matches a folder of that name at
-    any depth (<code>MM_*</code>); <code>**</code> means any folders. Saved with
+    any depth (<code>Final_*</code>); <code>**</code> means any folders. Saved with
     <strong>Save</strong> like the numbers.</p>
   </section>
 
@@ -195,7 +195,7 @@
     <div class="grid">
       <label>Normal maps
         <select id="normal-check">
-          <option value="warn">Warn (recommended)</option>
+          <option value="warn">Note (recommended)</option>
           <option value="fail">Fail</option>
           <option value="off">Off</option>
         </select>
@@ -209,7 +209,7 @@
       </label>
       <label>Packed masks (ORM, MaskMap)
         <select id="mask-check">
-          <option value="warn">Warn (recommended)</option>
+          <option value="warn">Note (recommended)</option>
           <option value="fail">Fail</option>
           <option value="off">Off</option>
         </select>
@@ -223,8 +223,8 @@
       and pixels pointing into the surface. <strong>Packed masks</strong>
       (<code>_ORM</code>, <code>_ARM</code>, <code>_RMA</code>, <code>_MRA</code>,
       <code>_MaskMap</code>): channels never packed, a black occlusion channel, the wrong
-      map in the metallic slot, smoothness saved as roughness. Warn shows a note and
-      lets the file through; Fail stops it. Warn is recommended: the green check reads
+      map in the metallic slot, smoothness saved as roughness. Note lets the file
+      through and says what was found; Fail stops it. Note is recommended: the green check reads
       most maps correctly but not every one, so look at a flagged map before flipping
       it.
     </p>

@@ -168,13 +168,20 @@ cases = (
     ("72,500 triangles exceeds the 50,000 budget (+22,500)", "Triangle budget"),
     ("4 material slots exceeds the 3 slot budget (draw calls)", "Material slots"),
     ("300x300 is not a power of two", "Non-power-of-two"),
-    ("name does not end with a standard suffix (_Albedo)", "Texture naming"),
+    ("name does not end with a standard suffix (_Albedo)", "Naming"),
     ("4096x1024 exceeds the 2048x2048 maximum resolution", "Texture resolution"),
     ("6 bone weights on one vertex exceeds the 4 influence limit", "Bone influences"),
     ("5 UV channels exceeds the 4 channel limit", "UV channels"),
     ("1 degenerate triangles (zero-area)", "Degenerate triangles"),
     ("file has a .png extension but is actually JPEG", "Mislabeled format"),
     ("mesh contains no triangles (empty or corrupt export)", "Empty export"),
+    ("missing reference 'a.png' (broken link: the engine cannot load it)", "Missing files"),
+    ("reference '//x/a.png' is on another computer (x); it was not opened", "Missing files"),
+    ("2 skinned vertices no bone moves (50%) in 'Plane': they stay behind", "Skin weights"),
+    ("skeleton has 90 bones, over the 75 limit", "Skeleton"),
+    ("green reads as DirectX (green down) (100% of detailed areas agree)", "Normal maps"),
+    ("red (occlusion) is almost black (mean 0.00)", "Packed masks"),
+    ("6 faces stored twice (1%) in 'Rock': they flicker", "Mesh health"),
     ("something nobody predicted", "Other"),
 )
 for text, bucket in cases:
@@ -1320,6 +1327,16 @@ expect("the dashboard shows a 'Passed with notes' panel and card",
        "Passed with notes" in _page and "T_Rock_N.png" in _page and "green reads as OpenGL" in _page
        and "Game &middot; ART-PC-07" in _page
        and "note: a note on a failure" in _page, _page[_page.find("Passed with notes"):][:400])
+_byname = ahs.asset_history(nw_db, "", "SM_Box.obj")
+expect("asked for by name, a file with one path is that file", len(_byname) == 1
+       and _byname[0]["filepath"] == "D:/Game/SM_Box.obj", _byname)
+ahs.record_verdict(nw_db, {"file": "SM_Box.obj", "filepath": "D:/Other/SM_Box.obj", "passed": True,
+                           "status": "PASSED", "metric": "9 tris", "hostname": "ART-PC-07"})
+expect("... and one name in two folders is not guessed at", ahs.asset_history(nw_db, "", "SM_Box.obj") == [])
+expect("the dashboard shows the budget it is given and links to the page that changes it",
+       "tris &le; 120,000" in ahs.render_dashboard(nw_db, rules=dict(ahs.DEFAULT_BUDGET_ROW, max_triangles=120000))
+       and 'href="/admin">Rules &amp; budgets' in ahs.render_dashboard(nw_db, rules=dict(ahs.DEFAULT_BUDGET_ROW))
+       and "Budget planner" in _page)
 expect("an old dashboard database gains the table on start (no data lost)",
        ahs.init_db(nw_db) is None and len(ahs.passed_with_notes(nw_db)) == 1)
 expect_bad = None

@@ -408,6 +408,17 @@ try:
     expect("the start of a run says which rule for flat triangles is on",
            "degenerate=over-1%" in cli.describe_budget(agk.Budget())
            and "degenerate=blocked" in cli.describe_budget(strict))
+
+    print("10. Small things")
+    expect("Microsoft's and Khronos' _roughnessMetallic is a known name",
+           agk.texture_name_problem("Lantern_roughnessMetallic", agk.Budget()) == ""
+           and materials.kind_of_name("Lantern_roughnessMetallic.png") == "packed")
+    curves = fresh("curves") / "SM_Curve.fbx"
+    text = (ROOT / "tests" / "fixtures" / "fbx" / "curve_ascii.fbx")
+    shutil.copy(text, curves)
+    verdict = agk.Gatekeeper(agk.Budget()).check(curves)
+    expect("an FBX of curves says so, not 'corrupt export'",
+           any("it holds only 2 NURBS curves" in p for p in verdict.problems), verdict.problems)
 finally:
     shutil.rmtree(WORK, ignore_errors=True)
 

@@ -788,6 +788,23 @@ with sync_playwright() as playwright:
 
     print("8g. a textured FBX preview (W7)")
     _fx = Path(__file__).resolve().parent / "fixtures" / "fbx"
+    # 23 Dec 2026: a character whose skeleton sits under a scaled node (Mixamo, most
+    # FBX exports) was measured before its bones were placed, and opened zoomed in.
+    from posed_figure import posed_figure      # beside this file
+    ids["figure"] = aws.create_asset(db, data, "SK_Figure.glb", posed_figure())["id"]
+    page.goto(f"{BASE}/viewer?asset={ids['figure']}")
+    page.wait_for_function("() => /tris/.test(document.getElementById('readout').textContent)")
+    page.wait_for_timeout(800)
+    if "active" not in (page.get_attribute("#scale", "class") or ""):
+        page.click("#scale")
+    page.wait_for_timeout(300)
+    expect("a skinned model's size is what its bones make it",
+           "size 0.50 x 2.00 x 0.50 m" in readout().replace("\u00d7", "x"), readout())
+    page.click("#scale")
+    low, high = aws.mesh_bounds(Path(data) / aws.get_asset(db, ids["figure"])["file_path"])
+    expect("... and the collision box is made for that size",
+           [round(b - a, 3) for a, b in zip(low, high)] == [0.5, 2.0, 0.5], (low, high))
+
     ids["texfbx"] = aws.create_asset(db, data, "tex_relative.fbx", (_fx / "tex_relative.fbx").read_bytes())["id"]
     aws.add_sidecar(db, data, ids["texfbx"], "tex_relative_wood_Albedo.png",
                     (_fx / "tex_relative_wood_Albedo.png").read_bytes())

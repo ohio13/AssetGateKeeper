@@ -31,7 +31,7 @@ BUCKETS = ("hour", "day", "week", "month", "year")
 _SQLITE_FORMATS = {
     "hour": "%Y-%m-%dT%H",
     "day": "%Y-%m-%d",
-    "week": "%Y-W%W",
+    "week": "",                 # ISO weeks: see bucket_expression
     "month": "%Y-%m",
     "year": "%Y",
 }
@@ -90,6 +90,12 @@ def bucket_expression(dialect_name: str, column: str, bucket: str) -> str:
     if dialect_name == "postgres":
         fmt = _POSTGRES_FORMATS[bucket]
         return f"to_char({column}::timestamptz, '{fmt}')"
+    if bucket == "week":
+        # The ISO week, as PostgreSQL and Python give it: the week of its Thursday.
+        # strftime's %W starts at 0, so one page said W51 and W52 of the same day.
+        thursday = f"date({column}, '-3 days', 'weekday 4')"
+        return (f"strftime('%Y', {thursday}) || '-W' || "
+                f"printf('%02d', (strftime('%j', {thursday}) - 1) / 7 + 1)")
     fmt = _SQLITE_FORMATS[bucket]
     return f"strftime('{fmt}', {column})"
 

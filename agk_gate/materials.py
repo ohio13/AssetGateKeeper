@@ -101,7 +101,7 @@ _KINDS = {
     "occlusion": "ao occlusion ambientocclusion",
     "height": "height displacement disp bump",
     "emissive": "emissive emission glow",
-    "packed": "orm arm rma mra occlusionroughnessmetallic maskmap metallicroughness",
+    "packed": "orm arm rma mra occlusionroughnessmetallic maskmap metallicroughness roughnessmetallic",
 }
 _KIND_OF = {word: kind for kind, words in _KINDS.items() for word in words.split()}
 _KIND_WORDS = {"base_colour": "a base colour", "normal": "a normal map", "roughness": "a roughness map",

@@ -35,6 +35,8 @@ for extra in (str(ROOT), str(ROOT / "server"), str(ROOT / "engine")):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
+from enterprise import analytics  # noqa: E402
+
 WORK = Path("scratch") / "analytics_tests"
 if WORK.exists():
     shutil.rmtree(WORK, ignore_errors=True)
@@ -59,7 +61,6 @@ DETAIL = {"wrong": []}
 _PG_TIME_FORMATS = {
     'YYYY-MM-DD"T"HH24': "%Y-%m-%dT%H",
     "YYYY-MM-DD": "%Y-%m-%d",
-    'IYYY-"W"IW': "%Y-W%W",
     "YYYY-MM": "%Y-%m",
     "YYYY": "%Y",
 }
@@ -75,6 +76,8 @@ def _unpostgres(sql: str) -> str:
 
     def to_char(match):
         column, fmt = match.group(1), match.group(2)
+        if fmt == 'IYYY-"W"IW':         # what SQLite uses instead, checked against Python below
+            return analytics.bucket_expression("sqlite", column, "week")
         return f"strftime('{_PG_TIME_FORMATS.get(fmt, '%Y-%m-%d')}', {column})"
 
     sql = _re.sub(r"to_char\((\w+)::timestamptz, '([^']*)'\)", to_char, sql)
@@ -345,6 +348,17 @@ expect("clusters carry their signature window",
 # --------------------------------------------------------------------------- #
 # 3. The HTTP surface
 # --------------------------------------------------------------------------- #
+print("2b. weeks are ISO weeks everywhere")
+_days = sqlite3.connect(":memory:")
+_wrong = []
+for _day in range(0, 4000, 1):
+    _when = datetime(2019, 12, 20, 23, 30, tzinfo=timezone.utc) + timedelta(days=_day)
+    _label = _days.execute("SELECT " + analytics.bucket_expression("sqlite", "'%s'" % _when.isoformat(), "week")).fetchone()[0]
+    if _label != analytics._python_bucket(_when.isoformat(), "week"):
+        _wrong.append((_when, _label))
+expect("SQLite's week is Python's for eleven years of days (one page said W51 and W52 of one day)",
+       not _wrong, _wrong[:3])
+
 print("3. /analytics and /api/analytics")
 
 

@@ -802,6 +802,11 @@ solo_doc.setdefault("mesh", {})["max_triangles"] = 4321
 status, body = me.post("/admin/api/apply", {"document": solo_doc}, csrf=solo_state["csrf"])
 expect("rules can be saved in solo mode", status == 200
        and agk.parse_rules(solo_rules)["mesh"]["max_triangles"] == 4321, body[:200])
+status, body = me.get("/dashboard")
+expect("the dashboard shows the project's own budget, not the shipped 50,000",
+       status == 200 and b"tris &le; 4,321" in body, body[body.find(b"<nav>"):][:400])
+status, body = me.get("/budget-planner")
+expect("the server planner says where a solo user sets budgets", status == 403 and b"/admin" in body, body[:300])
 status, body = me.post("/admin/api/apply", {"document": solo_doc}, csrf="forged")
 expect("... but not without the page's CSRF token (another website cannot)", status == 403)
 expect("the change history says it was the solo account",

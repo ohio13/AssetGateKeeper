@@ -506,9 +506,14 @@ def mesh_bounds(path: Path) -> tuple[list[float], list[float]] | None:
                 return None
             return low, high
 
+        # As drawn: posed by its bones, and compressed positions read as metres.
+        placed = agk.gltf_bounds(path)
+        if placed is not None:
+            return [float(v) for v in placed[0]], [float(v) for v in placed[1]]
         document = agk.read_gltf_document(path)
         accessors = document.get("accessors", [])
-        # Placed by each mesh's node, as the viewer draws it: the accessor box
+        # Draco, or something the gate's reader would not open: the boxes the file
+        # states for its meshes. Placed by each mesh's node, as the viewer draws it: the accessor box
         # alone put the seeded collision box somewhere else for any model with
         # a translated or scaled node.
         placements = lod_manager._mesh_placements(document)
