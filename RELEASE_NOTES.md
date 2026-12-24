@@ -3,9 +3,10 @@
 * **The bake builds faces, hands and feet afresh.** Until now one reducer did the
   whole model: at 3,000 triangles fingers were lopsided spikes, toes took triangles
   nobody sees and the two halves of a face did not match. Now a character's face gets
-  loops round the eyes and mouth and two halves that match, each finger even rings
-  and a rounded tip, and a bare foot one clean form round the toes; the rest is
-  reduced to meet them, with no gap. The face is found from the shape alone, painted
+  loops round the eyes and mouth and two halves that match. Separate eyeballs become
+  round and alike, with the lids closed against them. Each finger gets even rings and
+  a rounded tip, and a bare foot one clean form round the toes; the rest is reduced
+  to meet them, with no gap. The face is found from the shape alone, painted
   or not. On by default (**Rebuild face, hands and feet** in the Workstation,
   `--bake-no-rebuild` to turn it off), for upright characters from 1,500 to 60,000
   triangles; helmets, masks, mittens and robots' hands are reduced as before.

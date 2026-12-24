@@ -73,6 +73,17 @@ FEET = (
 #: triangles up to -> (face layout, times each triangle is split in four)
 FACES = ((2500, 1, 0), (4500, 2, 0), (8000, 1, 1), (16000, 2, 1), (32000, 1, 2), (MOST_TRIANGLES, 2, 2))
 
+#: triangles up to -> (points round an eyeball, its rings in degrees from the
+#: front). The back, which nothing sees, is closed flat.
+EYEBALLS = (
+    (2500, 6, (45, 90)),
+    (4500, 8, (32, 64, 98)),
+    (8000, 10, (26, 52, 78, 102)),
+    (16000, 12, (20, 41, 62, 82, 102)),
+    (32000, 16, (17, 34, 51, 68, 85, 102)),
+    (MOST_TRIANGLES, 20, (13, 26, 39, 52, 65, 78, 91, 104)),
+)
+
 
 def _level(table, triangles: int, simpler: int = 0):
     index = next((i for i, row in enumerate(table) if triangles <= row[0]), len(table) - 1)
@@ -1156,6 +1167,42 @@ def _even(points):
     return points
 
 
+def _unfold(flat, faces, held, upright) -> None:
+    """Flat triangles that were turned over, or squeezed to a line, opened again by
+    moving their points as little as will do. ``held`` points stay; those of
+    ``upright`` move up and down only."""
+    import numpy as np
+    free = np.ones(flat.shape)
+    free[held] = 0.0
+    free[upright, 0] = 0.0
+    for _ in range(300):
+        corner = flat[faces]
+        area = _double_area(corner[:, 0], corner[:, 1], corner[:, 2])
+        longest = ((corner - np.roll(corner, 1, axis=1)) ** 2).sum(axis=2).max(axis=1)
+        bad = np.flatnonzero(area < 0.03 * longest)
+        if not len(bad):
+            return
+        corner, points = corner[bad], faces[bad]
+        across = np.roll(corner, -1, axis=1) - np.roll(corner, 1, axis=1)
+        way = np.stack([across[..., 1], -across[..., 0]], axis=2) * free[points]
+        need = (0.06 * longest[bad] - area[bad]) / np.maximum((way ** 2).sum(axis=(1, 2)), 1e-18)
+        most = 0.1 * np.sqrt(longest[bad])[:, None, None]
+        step = np.clip(way * need[:, None, None], -most, most)
+        total, times = np.zeros_like(flat), np.zeros(len(flat))
+        np.add.at(total, points, step)
+        np.add.at(times, points, 1)
+        flat += total / np.maximum(times, 1)[:, None]
+
+
+def _upper_edge(shape):
+    """The upper edge of a lid's loop as (places across, heights), in order."""
+    import numpy as np
+    across, height = shape
+    upper = np.flatnonzero(height > -1e-6)
+    upper = upper[np.argsort(across[upper])]
+    return across[upper], np.maximum(height[upper], 1e-3)
+
+
 class _Face:
     """A face that was found: the skin seen from the front, and the bend from the
     average face to it."""
@@ -1181,6 +1228,114 @@ class _Face:
         main = np.bincount(label[view.faces[hit[hit >= 0], 0]]).argmax()
         self.skin = _View(view.positions, view.faces[label[view.faces[:, 0]] == main])
         self.seen = self.skin.seen(self.yaw, self.centre, self.unit, self.size, self.size)
+        first = len(FACE_POINTS)
+        self.eyes = [self.target[k:k + 2].mean(axis=0) for k in (0, first)]
+        self.balls = [self._eyeball(view, label, main, eye) for eye in self.eyes]
+        self.openings = self._openings(view, label, main)
+
+    def _eyeball(self, view, label, main: int, eye):
+        """(piece, centre, radius, its points) of the eyeball behind one eye: the
+        one piece there that is round and of an eye's size; None when there is
+        none, or several (an iris or a cornea of its own is left as it is)."""
+        import numpy as np
+        found = []
+        place = np.c_[view.positions @ self.right, view.positions[:, 1]]
+        near = np.linalg.norm(place - eye, axis=1) < 0.22 * self.apart
+        for piece in np.unique(label[near & (label != main)]):
+            points = view.positions[label == piece]
+            if len(points) < 12 or float(np.ptp(points, axis=0).max()) > 0.8 * self.apart:
+                continue
+            # The sphere closest to its points.
+            middle = points.mean(axis=0)
+            q = points - middle
+            answer = np.linalg.lstsq(np.c_[2 * q, np.ones(len(q))], (q ** 2).sum(axis=1), rcond=None)[0]
+            centre = answer[:3]
+            radius = float(max(answer[3] + centre @ centre, 0.0) ** 0.5)
+            off = np.abs(np.linalg.norm(q - centre, axis=1) - radius)
+            if 0.10 * self.apart < radius < 0.42 * self.apart and off.mean() < 0.08 * radius:
+                found.append((int(piece), centre + middle, radius, points))
+        return found[0] if len(found) == 1 else None
+
+    def _openings(self, view, label, main: int):
+        """The outline of each open eye, as heights of its upper and lower edge
+        along the way from the inner corner to the outer: [(inner corner, outer
+        corner, above, below)] or None for an eye that is closed or part of the
+        skin. Traced whole on a picture of its own; two eyes that are nearly
+        alike are given one shape, their mean."""
+        import numpy as np
+        from scipy import ndimage
+        count, along = 512, np.linspace(0, 1, 33)
+        unit = 1.0 * self.apart / count
+        made = []
+        for eye, ball, k in zip(self.eyes, self.balls, (0, len(FACE_POINTS))):
+            keep = label[view.faces[:, 0]] == main
+            if ball is not None:
+                keep |= label[view.faces[:, 0]] == ball[0]
+            sight = _View(view.positions, view.faces[keep])
+            seen = sight.seen(self.yaw, eye, unit, count, count)
+            if ball is not None:
+                hole = (seen >= 0) & (label[sight.faces[seen, 0]] == ball[0])
+            else:
+                # What is seen through the lids is parted from them by a step in
+                # depth, or by the end of the skin; an eye that is closed, or one
+                # surface with its lids, has no such step all round.
+                y, x = np.mgrid[:count, :count]
+                flat = np.c_[eye[0] + (x.ravel() + 0.5 - count / 2) * unit,
+                             eye[1] + (count / 2 - y.ravel() - 0.5) * unit]
+                deep = self._behind(sight, seen.ravel(), flat).reshape(count, count)
+                there = np.isfinite(deep)
+                deep = np.where(there, deep, 0.0)
+                step = (ndimage.maximum_filter(deep, 3) - ndimage.minimum_filter(deep, 3)
+                        > 0.022 * self.apart)
+                step |= ndimage.maximum_filter(there, 3) != ndimage.minimum_filter(there, 3)
+                parts, _ = ndimage.label(~ndimage.binary_dilation(step, iterations=2))
+                core = parts[count // 2 - 18:count // 2 + 18, count // 2 - 30:count // 2 + 30]
+                if not (core > 0).any():
+                    made.append(None)
+                    continue
+                hole = ndimage.binary_dilation(parts == np.bincount(core[core > 0]).argmax(), iterations=3)
+            groups, number = ndimage.label(ndimage.binary_opening(hole, iterations=2))
+            wide = abs(self.target[k, 0] - self.target[k + 1, 0])
+            y, x = np.ogrid[:count, :count]
+            middle = np.hypot((x - count / 2) * unit / (0.5 * wide), (y - count / 2) * unit / (0.3 * wide)) < 1
+            if not number or not (groups[middle] > 0).any():
+                made.append(None)
+                continue
+            best = np.bincount(groups[middle][groups[middle] > 0]).argmax()
+            hole = ndimage.binary_fill_holes(groups == best)
+            columns = np.flatnonzero(hole.any(axis=0))
+            size = len(columns) * unit
+            if not 0.5 * wide < size < 1.7 * wide or columns[0] == 0 or columns[-1] == count - 1 \
+                    or hole.sum() * unit ** 2 < 0.10 * size ** 2:
+                made.append(None)
+                continue
+            top = count / 2 - np.argmax(hole, axis=0)[columns]
+            low = count / 2 - (count - np.argmax(hole[::-1], axis=0)[columns])
+            top, low = (ndimage.uniform_filter1d(ndimage.median_filter(edge.astype(float), 9, mode="nearest"),
+                                                 9, mode="nearest") for edge in (top, low))
+            across = eye[0] + (columns + 0.5 - count / 2) * unit
+            if self.target[k, 0] > self.target[k + 1, 0]:              # from the inner corner outwards
+                across, top, low = across[::-1], top[::-1], low[::-1]
+            at = np.linspace(0, 1, len(columns))
+            top, low = (eye[1] + unit * np.interp(along, at, edge) for edge in (top, low))
+            made.append([across[0], across[-1], top, low])
+        if None not in made:
+            # Heights from the line between the corners; the widths and the tilt too.
+            shape = []
+            for inner, outer, top, low in made:
+                ends = (top[0] + low[0]) / 2, (top[-1] + low[-1]) / 2
+                line = ends[0] + (ends[1] - ends[0]) * along
+                shape.append((abs(outer - inner), ends[1] - ends[0], top - line, low - line, ends))
+            one, two = shape
+            tall = [float((s[2] - s[3]).mean()) for s in shape]
+            if abs(one[0] - two[0]) < 0.25 * max(one[0], two[0]) and abs(tall[0] - tall[1]) < 0.35 * max(tall):
+                wide, tilt, top, low = ((a + b) / 2 for a, b in zip(one[:4], two[:4]))
+                level = [sum(s[4]) / 2 for s in shape]
+                for k, (inner, outer, _, _) in enumerate(made):
+                    middle, way = (inner + outer) / 2, 1.0 if outer > inner else -1.0
+                    line = level[k] + tilt * (along - 0.5)
+                    made[k] = [middle - way * wide / 2, middle + way * wide / 2, line + top, line + low]
+        return made
 
     def _texel(self, seen, flat):
         import numpy as np
@@ -1188,11 +1343,11 @@ class _Face:
         y = np.clip(self.size / 2 - (flat[:, 1] - self.centre[1]) / self.unit, 0, self.size - 1)
         return seen[y.astype(int), x.astype(int)]
 
-    def depth(self, flat):
-        """How far forward the skin is behind each point of the view (NaN: no skin)."""
+    def _behind(self, view, hit, flat):
+        """How far forward the triangles ``hit`` of a view are at the points
+        ``flat`` (NaN: none)."""
         import numpy as np
-        hit = self._texel(self.seen, flat)
-        a, b, c = (self.skin.positions[self.skin.faces[hit, k]] for k in range(3))
+        a, b, c = (view.positions[view.faces[hit, k]] for k in range(3))
         normal = np.cross(b - a, c - a)
         start = flat[:, :1] * self.right + flat[:, 1:] * self.up
         den = normal @ self.front
@@ -1200,31 +1355,94 @@ class _Face:
         ends = np.stack([a @ self.front, b @ self.front, c @ self.front])
         return np.where(hit >= 0, np.clip(deep, ends.min(axis=0), ends.max(axis=0)), np.nan)
 
-    def _to_the_edge(self, flat, lid, socket) -> None:
-        """The lid's points moved in or out onto the edge of an open eye: where,
-        going outwards, the skin comes forward or begins. The loop round it
-        moves out with them. An eye that is part of the skin has no edge."""
+    def depth(self, flat):
+        """How far forward the skin is behind each point of the view (NaN: no skin)."""
+        return self._behind(self.skin, self._texel(self.seen, flat), flat)
+
+    def _to_the_edge(self, flat, plan, lid, socket, opening) -> None:
+        """The lid's points put on the edge of an open eye, each at its own share
+        of the way from corner to corner, and the loop round it kept clear."""
         import numpy as np
+        inner, outer, top, low = opening
+        shape = np.abs(plan[lid, 0]), plan[lid, 1] - plan[lid, 1].mean()
+        share = np.clip((shape[0] - shape[0].min()) / np.ptp(shape[0]), 0, 1)
+        along = np.linspace(0, 1, len(top))
+        edge = 0.012 * self.apart                       # on the skin, not on the brink
+        height = np.where(shape[1] > 0, np.interp(share, along, top) + edge,
+                          np.interp(share, along, low) - edge)
+        corner = np.isin(np.arange(len(lid)), (share.argmin(), share.argmax()))
+        height[corner] = np.interp(share, along, (top + low) / 2)[corner]
+        before = flat[lid].mean(axis=0)
+        way = np.where(corner, np.where(share < 0.5, -edge, edge), 0) * np.sign(outer - inner)
+        flat[lid] = np.c_[inner + share * (outer - inner) + way, height]
         centre = flat[lid].mean(axis=0)
-        steps = np.linspace(0.45, 1.40, 39)
-        deep = self.depth((centre + (flat[lid][:, None] - centre) * steps[None, :, None])
-                          .reshape(-1, 2)).reshape(len(lid), -1)
-        factor = np.ones(len(lid))
-        for k, line in enumerate(deep):
-            rise = np.where(np.isnan(line[:-2]) & ~np.isnan(line[2:]), np.inf, line[2:] - line[:-2])
-            rise = np.where(np.isnan(rise), 0.0, rise)
-            steep = np.flatnonzero(rise > 0.04 * self.apart)
-            if len(steep):                  # the outermost: a socket's floor rises too
-                factor[k] = steps[min(steep[-1] + 2, len(steps) - 1)]
-        found = factor != 1.0
-        if found.mean() < 0.6:
-            return
-        factor[~found] = np.median(factor[found])
-        # No corner by itself: a lash or a tear duct is not the lid.
-        factor = np.clip(factor, np.roll(factor, 1) * 0.75, np.roll(factor, 1) * 1.33)
-        flat[lid] = centre + (flat[lid] - centre) * factor[:, None]
+        flat[socket] += centre - before
+        # What lies between the lids goes with them.
+        within = np.flatnonzero(_inside(plan, plan[lid]))
+        within = np.setdiff1d(within, lid)
+        if len(within):
+            wide, tall = np.abs(plan[within, 0]), plan[within, 1] - plan[lid, 1].mean()
+            half = np.interp(wide, *_upper_edge(shape))
+            t = np.clip((wide - shape[0].min()) / np.ptp(shape[0]), 0, 1)
+            lift = np.clip(tall / np.maximum(half, 1e-9), -1, 1)
+            above, below = np.interp(t, along, top), np.interp(t, along, low)
+            flat[within] = np.c_[inner + t * (outer - inner),
+                                 (above + below) / 2 + 0.9 * lift * (above - below) / 2]
         if len(socket) == len(lid):
-            flat[socket] = centre + (flat[socket] - centre) * np.maximum(factor, 1.0)[:, None]
+            reach = np.linalg.norm(flat[lid] - centre, axis=1)
+            ray = flat[socket] - centre
+            long_ = np.maximum(np.linalg.norm(ray, axis=1), 1e-12)
+            flat[socket] = centre + ray * (np.maximum(long_, np.maximum(
+                1.22 * reach, reach + 0.05 * self.apart)) / long_)[:, None]
+
+    def _round_ball(self, ball, sides: int, rings):
+        """An eyeball as rings about the way the face looks: (points, faces)."""
+        import numpy as np
+        from scipy.spatial import cKDTree
+        _, centre, radius, points = ball
+        ray = points - centre
+        long_ = np.linalg.norm(ray, axis=1)
+        tree = cKDTree(ray / np.maximum(long_, 1e-12)[:, None])
+        turn = 2 * np.pi * np.arange(sides) / sides + np.pi / sides
+        out = [self.front]
+        for angle in np.radians(rings):
+            out += list(np.cos(angle) * self.front + np.sin(angle)
+                        * (np.cos(turn)[:, None] * self.right + np.sin(turn)[:, None] * self.up))
+        out = np.array(out)
+        # As far out as the sculpt's ball in that direction (a cornea bulges), and
+        # a little more: flat faces between points on a ball lie inside it.
+        gap, near = tree.query(out, k=3)
+        reach = np.where(gap[:, 0] < 0.25, long_[near].mean(axis=1), radius)
+        step = np.radians(np.diff((0, *rings)).max()) / 2
+        points = centre + out * (reach * (1 + 0.5 * (1 / np.cos(max(step, np.pi / sides)) - 1)))[:, None]
+        faces = [(0, 1 + (j + 1) % sides, 1 + j) for j in range(sides)]
+        faces += [tuple(1 + v for v in t) for t in _skin(len(rings), sides, points[1:])]
+        last = 1 + (len(rings) - 1) * sides
+        faces += [(last, last + j, last + j + 1) for j in range(1, sides - 1)]
+        return points, _outward(points, faces)
+
+    def _over_the_ball(self, flat, deep, faces, lid, socket, ball) -> None:
+        """The skin round an eye brought forward where the ball would show
+        through it."""
+        import numpy as np
+        view = _View(*ball)
+        count = 256
+        centre = flat[lid].mean(axis=0)
+        unit = self.apart / count
+        seen = view.seen(self.yaw, centre, unit, count, count)
+        near = np.zeros(len(flat), bool)
+        near[np.r_[lid, socket]] = True
+        around = faces[near[faces].any(axis=1)]
+        grid = np.array([(i, j, 6 - i - j) for i in range(7) for j in range(7 - i)]) / 6.0
+        for _ in range(4):
+            for face in around:
+                at = grid @ flat[face]
+                x = np.clip(((at[:, 0] - centre[0]) / unit + count / 2).astype(int), 0, count - 1)
+                y = np.clip((count / 2 - (at[:, 1] - centre[1]) / unit).astype(int), 0, count - 1)
+                short = self._behind(view, seen[y, x], at) + 0.006 * self.apart - grid @ deep[face]
+                short = float(np.nanmax(np.r_[short, 0.0]))
+                if short > 0:
+                    deep[face] += min(short, 0.04 * self.apart)
 
     def _settle(self, flat, deep, faces, held):
         """The points' depths moved so that the triangles between them lie closest
@@ -1286,9 +1504,11 @@ class _Face:
         above[shut], below[shut] = 0.5 * step, -0.5 * step
         return above + 0.5 * step, -below + 0.5 * step
 
-    def lay(self, kind: int, splits: int, size: float = 1.0):
-        """The layout on this face: (points, faces, rim) or None where the skin does
-        not reach far enough round (a tight hood, a mask). ``size`` draws the rim in."""
+    def lay(self, kind: int, splits: int, size: float = 1.0, eyeball=(8, (32, 64, 98))):
+        """The layout on this face: (points, faces, rim, eyeballs) or None where the
+        skin does not reach far enough round (a tight hood, a mask). ``size`` draws
+        the rim in; ``eyeball`` is how finely the balls are made, each given as
+        (points, faces, centre, radius)."""
         import numpy as np
         layout = _layout(kind, splits)
         plan, faces, rim, lids = layout["points"], layout["faces"], layout["rim"], layout["lids"]
@@ -1324,8 +1544,29 @@ class _Face:
         draw = np.interp(angle(plan), turns, np.tile(reach[order], 3))
         flat = _bend(source, self.target, middle + (plan - middle)
                      * (1 - (1 - draw) * np.clip(out, 0, 1) ** 3)[:, None])
-        for lid, socket in zip(lids, layout["sockets"]):
-            self._to_the_edge(flat, lid, socket)
+        balls = [None if ball is None or opening is None else self._round_ball(ball, *eyeball)
+                 for ball, opening in zip(self.balls, self.openings)]
+        for lid, socket, opening in zip(lids, layout["sockets"], self.openings):
+            if opening is not None:
+                was = flat.copy()
+                self._to_the_edge(flat, plan, lid, socket, opening)
+                # The skin between and round the loops gives way evenly.
+                moved = np.setdiff1d(np.flatnonzero((flat != was).any(axis=1)), rim)
+                span = float(np.linalg.norm(plan[lid] - plan[lid].mean(axis=0), axis=1).max())
+                free = np.linalg.norm(plan - plan[lid].mean(axis=0), axis=1) < 3.2 * span
+                free[np.r_[moved, lid, socket, rim, layout["mouth"]]] = False
+                free = np.flatnonzero(free)
+                shift = flat - was
+                pairs = _edges(faces)
+                for _ in range(60 if len(free) else 0):
+                    total, times = np.zeros_like(shift), np.zeros(len(shift))
+                    for one, other in ((0, 1), (1, 0)):
+                        np.add.at(total, pairs[:, one], shift[pairs[:, other]])
+                        np.add.at(times, pairs[:, one], 1)
+                    even = (total / np.maximum(times, 1)[:, None])[free]
+                    even[plan[free, 0] == 0, 0] = 0.0             # the middle of the face stays there
+                    shift[free] = even
+                flat[free] = was[free] + shift[free]
         mouth = layout["mouth"]
         parted = self._parted(flat, mouth)
         lower = mouth
@@ -1341,6 +1582,12 @@ class _Face:
             flat = np.r_[flat, flat[inner] - parted[1][:, None] * [0, 1]]
             flat[inner] += parted[0][:, None] * [0, 1]
             lower = own[mouth]
+        shown = np.ones(len(faces), bool)
+        for lid, ball in zip(lids, balls):
+            if ball is not None:
+                shown &= ~_inside(plan[faces].mean(axis=1), plan[lid])
+        _unfold(flat, faces[shown], np.unique(np.concatenate([rim, mouth, lower, *lids])),
+                np.flatnonzero(plan[:, 0] == 0))
         deep = self.depth(flat)
         # Between the lips the surface runs back into the mouth: a crease is enough,
         # just behind the lips above and below each point.
@@ -1351,9 +1598,21 @@ class _Face:
         if parted is not None:
             deep[mouth[1:-1]] = self.depth(flat[mouth[1:-1]] + [0, 0.02 * self.apart])
             deep[lower[1:-1]] = self.depth(flat[lower[1:-1]] - [0, 0.02 * self.apart])
+        for lid, opening in zip(lids, self.openings):
+            if opening is not None:                # the nearest skin outwards, never the socket
+                out = flat[lid] - flat[lid].mean(axis=0)
+                out /= np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+                tried = np.array([self.depth(flat[lid] + out * more * self.apart)
+                                  for more in (0.0, 0.006, 0.012, 0.018, 0.024, 0.03)])
+                with np.errstate(all="ignore"):
+                    skin = tried >= np.nanmax(tried, axis=0) - 0.04 * self.apart
+                deep[lid] = tried[np.argmax(skin, axis=0), np.arange(len(lid))]
         within = [_inside(plan[faces].mean(axis=1), plan[lid]) for lid in lids]
         eyes = []
-        for lid, mask in zip(lids, within):
+        for lid, mask, ball in zip(lids, within, balls):
+            if ball is not None:
+                eyes.append(None)                            # its own ball is what is seen
+                continue
             inner = np.setdiff1d(np.unique(faces[mask]), lid)
             behind = deep[inner] if len(inner) else self.depth(flat[lid].mean(axis=0)[None])
             edge = float(np.nanmedian(deep[lid]))
@@ -1381,6 +1640,9 @@ class _Face:
             for _ in range(200):
                 deep[lost] = [deep[around[k]].mean() for k in np.flatnonzero(lost)]
         deep = self._settle(flat, deep, faces, np.unique(np.concatenate([rim, mouth, lower, *lids])))
+        for lid, socket, mask, ball in zip(lids, layout["sockets"], within, balls):
+            if ball is not None:
+                self._over_the_ball(flat, deep, faces[~mask], lid, socket, ball)
         points = flat[:, :1] * self.right + flat[:, 1:] * self.up + deep[:, None] * self.front
         gone = np.zeros(len(faces), bool)
         extra = []
@@ -1393,12 +1655,23 @@ class _Face:
             lid = lid if number == 0 else lid[::-1]           # seen from the front, anticlockwise
             count, first = len(lid), len(points)
             centre = flat[lid].mean(axis=0)
-            inside = centre + (flat[lid] - centre) * 0.94
+            inside = centre + (flat[lid] - centre) * (0.94 if balls[number] is None else 0.97)
             behind = points[lid] @ self.front - 0.10 * self.apart
             if floor is not None:
                 behind = np.maximum(behind, float(np.median(deep[lid])) + max(floor, -0.5 * self.apart))
                 deeper = self.depth(centre + (flat[lid] - centre) * 0.80)
                 behind = np.where(np.isfinite(deeper), np.minimum(deeper, points[lid] @ self.front), behind)
+            if balls[number] is not None:
+                # The lids end inside the ball: where the opening is wider than the
+                # ball, one would look past it into the head.
+                _, middle_, radius, _ = self.balls[number]
+                axis = np.array([middle_ @ self.right, middle_ @ self.up])
+                ray = inside - axis
+                away = np.maximum(np.linalg.norm(ray, axis=1), 1e-12)
+                kept = np.minimum(away, 0.8 * radius)
+                inside = axis + ray * (kept / away)[:, None]
+                ends = middle_ @ self.front + np.sqrt(np.maximum((0.82 * radius) ** 2 - kept ** 2, 0))
+                behind = np.minimum(ends, points[lid] @ self.front - 0.02 * self.apart)
             points = np.r_[points, inside[:, :1] * self.right + inside[:, 1:] * self.up
                            + behind[:, None] * self.front]
             for j in range(count):
@@ -1426,7 +1699,8 @@ class _Face:
         faces = faces[~gone]
         if extra:
             faces = np.r_[faces, np.array(extra)]
-        return points, faces, rim
+        return points, faces, rim, [(*made, ball[1], ball[2]) for made, ball in zip(balls, self.balls)
+                                    if made is not None]
 
 
 def _cut_face(positions, faces, points, layout_faces, rim, apart: float):
@@ -1646,6 +1920,19 @@ class Parts:
                 out.append(("foot", made))
         return out
 
+    @staticmethod
+    def _without_ball(points, faces, centre, radius: float):
+        """The mesh less the piece that is the ball of this place and size, or
+        None when no one piece is."""
+        import numpy as np
+        label = _labels(len(points), faces)
+        away = np.linalg.norm(points - centre, axis=1)
+        used = np.unique(faces)
+        close = np.unique(label[used[away[used] < 1.3 * radius]])
+        whole = [k for k in close if away[used[label[used] == k]].max() < 1.4 * radius
+                 and np.ptp(points[used[label[used] == k]], axis=0).max() > radius]
+        return faces[label[faces[:, 0]] != whole[0]] if len(whole) == 1 else None
+
     def reduce(self, triangles: int):
         """(positions, faces, {"face": triangles, "fingers": how many, ...}) at
         ``triangles``, or None when nothing could be rebuilt."""
@@ -1671,23 +1958,29 @@ class Parts:
             return None
         self.why = "none of the parts could be cut out cleanly"
         points, faces = self.near, self.near_faces
-        rings, made = [], {"face": 0, "fingers": 0, "feet": 0, "triangles": 0}
+        rings, made = [], {"face": 0, "eyes": 0, "fingers": 0, "feet": 0, "triangles": 0}
         # The rim a little further in, then a simpler layout, where the skin cannot
         # be cut along the first (a lash's slit, a seam in the way).
         sizes = [] if kind is None else [kind] + [k for k in (_level(FACES, triangles, simpler + 1),)
                                                   if k != kind]
         for size, inset in ((k, i) for k in sizes for i in (1.0, 0.93, 0.86)):
-            laid = self.face.lay(*size, inset)
-            cut = None if laid is None else _cut_face(points, faces, *laid, self.face.apart)
+            laid = self.face.lay(*size, inset, _level(EYEBALLS, triangles, simpler))
+            cut = None if laid is None else _cut_face(points, faces, *laid[:3], self.face.apart)
             if cut is None or not _open_ring(cut[1], [cut[2]]):
                 continue
             points, faces, ring, _ = cut
-            layout_points, layout_faces, rim = laid
+            layout_points, layout_faces, rim, balls = laid
             order = np.r_[rim, np.setdiff1d(np.arange(len(layout_points)), rim)]
             number = np.empty(len(order), np.int64)
             number[order] = np.arange(len(order))
             rings.append((ring, layout_points[order], number[layout_faces]))
             made["face"] = len(layout_faces)
+            for ball in balls:
+                whole = self._without_ball(points, faces, *ball[2:])
+                if whole is not None and len(faces) - len(whole) > len(ball[1]):
+                    faces = whole
+                    rings.append((np.zeros(0, np.int64), ball[0], ball[1]))
+                    made["eyes"] += 1
             break
         for what, choices in forms:
             for form, form_faces, (centre, axis) in choices:
@@ -1698,7 +1991,7 @@ class Parts:
                 section = _nearest_section(points, faces, among, centre, axis)
                 cut = None if section is None else _cut_off(points, faces, centre, axis, section,
                                                             form[:count])
-                if cut is None or not _open_ring(cut[1], [part[0] for part in rings] + [cut[2]]):
+                if cut is None or not _open_ring(cut[1], [part[0] for part in rings if len(part[0])] + [cut[2]]):
                     continue
                 points, faces, ring = cut
                 rings.append((ring, form, form_faces))
@@ -1735,9 +2028,11 @@ class Parts:
         total = len(points)
         for ring, form, form_faces in rings:
             count = len(ring)
-            gap, same = tree.query(form[:count])
-            if gap.max() > 0:
-                return None
+            same = np.zeros(0, np.int64)                    # an eyeball meets nothing
+            if count:
+                gap, same = tree.query(form[:count])
+                if gap.max() > 0:
+                    return None
             number = np.r_[same, total + np.arange(len(form) - count)]
             every.append(form[count:])
             triangles_.append(number[form_faces])
@@ -1759,6 +2054,8 @@ def describe(made: Optional[dict]) -> str:
     parts = []
     if made["face"]:
         parts.append(f"the face ({made['face']:,} triangles, loops round the eyes and mouth)")
+    if made["eyes"]:
+        parts.append("both eyeballs" if made["eyes"] == 2 else "one eyeball")
     if made["fingers"]:
         parts.append(f"{made['fingers']} fingers (rings along each)")
     if made["feet"]:

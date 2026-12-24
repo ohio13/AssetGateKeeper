@@ -181,6 +181,57 @@ try:
                made is not None and made[2]["face"] > 0 and uses(made[1]) == (0, 0)
                and (parts.face._parted(plan, mouth) is not None) == speaking,
                (parts.why, made and (made[2], uses(made[1]))))
+    print("eyes")
+    points, faces, skin = modelled_figure.head_with_eyeballs()
+
+    def eyes_seen(points, faces, ball):
+        """(texels of each eyeball seen from the front, holes in it, its outline)"""
+        view = retopo._View(points, faces)
+        out = []
+        for side in (-1, 1):
+            seen = view.seen(0.0, (side * .031, 1.69), .0001, 400, 260)
+            mine = (seen >= 0) & ball[seen]
+            low, high = np.where(mine.any(axis=0), mine.argmax(axis=0), 260), 260 - mine[::-1].argmax(axis=0)
+            rows = np.arange(260)[:, None]
+            out.append((int(mine.sum()), int((~mine & (rows > low) & (rows < high - 1) & mine.any(axis=0)).sum()),
+                        mine if side > 0 else mine[:, ::-1]))
+        return out
+    was = eyes_seen(points, faces, np.arange(len(faces)) >= skin)
+    for budget in (2000, 3000, 6000, 12000):
+        made = parts_of(points, faces, budget).reduce(budget)
+        label = retopo._labels(len(made[0]), made[1])[made[1][:, 0]]
+        size = np.bincount(label)
+        now = eyes_seen(made[0], made[1], label != size.argmax())
+        # 24 Dec 2026: one lid was pulled up to a point, skin poked through the
+        # other ball, and each ball was 22 triangles of its own.
+        expect(f"{budget:,} triangles: two round eyeballs of the same make",
+               made[2]["eyes"] == 2 and len(size[size > 0]) == 3
+               and np.sort(size)[-2] == np.sort(size)[-3], (made[2], size))
+        expect("... nothing pokes through them, and as much of them shows as on the sculpt",
+               all(eye[1] <= 0.004 * eye[0] for eye in now)
+               and all(0.75 < eye[0] / old[0] < 1.25 for eye, old in zip(now, was)),
+               ([eye[:2] for eye in now], [eye[:2] for eye in was]))
+        normal = np.cross(made[0][made[1][:, 1]] - made[0][made[1][:, 0]],
+                          made[0][made[1][:, 2]] - made[0][made[1][:, 0]])
+        seen = retopo._View(made[0], made[1]).seen(0.0, (0.0, 1.69), .0001, 1100, 300)
+        expect("... and there is no gap beside them to look into the head",
+               not (normal[seen[seen >= 0]][:, 2] < 0).any(), int((normal[seen[seen >= 0]][:, 2] < 0).sum()))
+        alike = (now[0][2] & now[1][2]).sum() / (now[0][2] | now[1][2]).sum()
+        expect("... and the two eyes have the same shape", alike > 0.93, alike)
+    # The same head without its eyeballs, looked at again.
+    face = parts_of(points, faces, 3000).face
+    by_ball, face.balls = face.openings, [None, None]
+    label = retopo._labels(len(face.skin.positions), face.skin.faces)
+    face.openings = face._openings(face.skin, label, int(label[face.skin.faces[0, 0]]))
+    same = [None not in (a, b) and abs(abs(a[1] - a[0]) - abs(b[1] - b[0])) < .006
+            for a, b in zip(by_ball, face.openings)]
+    laid = face.lay(2, 0)
+    expect("empty sockets: the lids are found where they were with the eyeballs in",
+           all(same), (by_ball, face.openings))
+    expect("... and the sockets are closed at the back",
+           laid is not None and uses(laid[1]) == (len(laid[2]), 0), laid and (uses(laid[1]), len(laid[2])))
+    expect("eyes that are one surface with the lids are not cut open",
+           parts_of(*modelled_figure.head(), 3000).face.balls == [None, None])
     blank = modelled_figure.figure(cell=.005, face=False)
     parts = parts_of(*blank, 3000)
     expect("a blank head is not given a face", parts.face is None, parts.face and parts.face.sure)

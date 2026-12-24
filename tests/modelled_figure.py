@@ -62,9 +62,9 @@ def body_field(p):
     return d
 
 
-def head_field(p, face: bool = True, speaking: bool = False):
+def head_field(p, face: bool = True, speaking: bool = False, sockets: bool = False):
     """Distance to the head; ``face`` off leaves a blank egg of the same shape,
-    ``speaking`` opens the mouth."""
+    ``speaking`` opens the mouth, ``sockets`` leaves the eyeballs out."""
     import numpy as np
     q = np.stack([np.abs(p[..., 0]), p[..., 1], p[..., 2]], axis=-1)
     d = _egg(q, (0, 1.70, -.005), (.076, .105, .096))
@@ -74,7 +74,10 @@ def head_field(p, face: bool = True, speaking: bool = False):
     # Eyes 62 mm apart at 1.69 m, under a brow; the mouth's line at 1.6155 m.
     d = _blend(d, _capsule(q, (.014, 1.710, .086), (.050, 1.709, .066), .005, .004), .014)
     d = _carve(d, _egg(q, (.031, 1.691, .098), (.019, .012, .020)), .010)
-    d = np.minimum(d, _egg(q, (.031, 1.690, .068), (.0165, .0125, .0150)))
+    if sockets:
+        d = _carve(d, _egg(q, (.031, 1.690, .068), (.0165, .0085, .0300)), .002)
+    else:
+        d = np.minimum(d, _egg(q, (.031, 1.690, .068), (.0165, .0125, .0150)))
     d = _blend(d, _capsule(q, (0, 1.700, .083), (0, 1.656, .105), .0060, .0080), .012)
     d = _blend(d, _egg(q, (.010, 1.652, .096), (.0065, .0055, .008)), .005)
     d = _blend(d, _egg(q, (.040, 1.660, .060), (.020, .018, .020)), .02)
@@ -152,8 +155,23 @@ def figure(cell: float = 0.0035, face: bool = True, speaking: bool = False):
                    np.array([-.86, -.03, -.16]), np.array([.86, 1.83, .22]), cell)
 
 
-def head(cell: float = 0.0015, speaking: bool = False):
+def head(cell: float = 0.0015, speaking: bool = False, sockets: bool = False):
     """The head alone, cut off at the neck by a flat end."""
     import numpy as np
-    return surface(lambda p: np.maximum(head_field(p, True, speaking), 1.56 - p[..., 1]),
+    return surface(lambda p: np.maximum(head_field(p, True, speaking, sockets), 1.56 - p[..., 1]),
                    np.array([-.1, 1.55, -.12]), np.array([.1, 1.82, .13]), cell)
+
+
+def head_with_eyeballs(cell: float = 0.0015):
+    """The head with hollow sockets and two eyeballs that are pieces of their own:
+    (points, triangles, how many of the triangles are the head's)."""
+    import numpy as np
+    points, triangles = head(cell, sockets=True)
+    count = len(triangles)
+    for side in (-1, 1):
+        middle = np.array([side * .031, 1.690, .0665])
+        ball, faces = surface(lambda p: np.linalg.norm(p - middle, axis=-1) - .0118,
+                              middle - .015, middle + .015, cell)
+        triangles = np.concatenate([triangles, faces + len(points)])
+        points = np.concatenate([points, ball])
+    return points, triangles, count

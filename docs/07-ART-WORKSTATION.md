@@ -191,8 +191,9 @@ would, and the rest is reduced to meet them, vertex on vertex:
 
 * the **face**: loops round the eyes and the mouth, a line down the nose, the
   right half the mirror image of the left; 172 to 4,768 triangles, by the
-  budget. An open eye or an open mouth keeps its opening, and eyeballs, hair and
-  glasses that are pieces of their own stay as they are;
+  budget. An open eye or an open mouth keeps its opening. An eyeball that is one
+  round piece becomes even rings (22 to 318 triangles), the same for both eyes;
+  hair, glasses, lashes and eyes made of several pieces stay as they are;
 * each **finger**: three to eight sided rings along it, closer at the joints,
   and a rounded tip;
 * **bare feet**, up to 20,000 triangles: the front of the foot as one form
