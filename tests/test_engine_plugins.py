@@ -435,8 +435,9 @@ if wanted("unity"):
                    result["clean_environment"] == {"KEEP": "1", "PYTHONPATH": "/studio/site"},
                    result["clean_environment"])
             expect("the command line is <gate> <file> --once --json --rules <nearest rules.toml>",
-                   result["arguments"][1:] == [str(project / "Assets" / "Models" / "good.fbx"), "--once",
-                                               "--json", "--rules", str(project / "rules.toml")]
+                   [Path(item) for item in result["arguments"][1:]]
+                   == [project / "Assets" / "Models" / "good.fbx", Path("--once"), Path("--json"),
+                       Path("--rules"), project / "rules.toml"]
                    and result["arguments"][0].endswith("asset_gatekeeper.py"), result["arguments"])
             expect("Test the gate prints the version", result["version"].startswith("asset-gatekeeper")
                    or agk.__version__ in result["version"], result["version"])
