@@ -67,6 +67,12 @@ if str(REPO_ROOT) not in sys.path:
 
 import asset_gatekeeper as agk  # noqa: E402 - shared detection, so the gate and this agree
 
+try:
+    from . import retopo
+except ImportError:                 # run as a file, or found through sys.path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import retopo
+
 #: The exact command for the Python that is running this, so a Start AssetGatekeeper.bat user
 #: installs into the interpreter the servers use, not some other one on PATH.
 BAKE_EXTRA = f'"{sys.executable}" -m pip install fast-simplification xatlas scipy'
@@ -587,7 +593,8 @@ def resolve_settings(preset: str = "", triangles: int = 0, texture: int = 0,
                      max_triangles: int = 0, max_texture: int = 0,
                      face_texture: Optional[bool] = None, max_materials: int = 0,
                      head_share: Optional[float] = None, face_layout: str = "",
-                     body_textures: int = 0, painted_parts: Optional[bool] = None) -> dict:
+                     body_textures: int = 0, painted_parts: Optional[bool] = None,
+                     rebuild: Optional[bool] = None) -> dict:
     """What a bake will use: explicit values, else the preset's, else the defaults,
     and never more than ``max_triangles`` / ``max_texture`` when those are given
     (a folder's rules). Each face texture and a second body texture is another
@@ -614,6 +621,7 @@ def resolve_settings(preset: str = "", triangles: int = 0, texture: int = 0,
         "body_textures": int(body_textures or chosen.get("body_textures", 1)),
         "painted_parts": (bool(chosen.get("painted_parts", False)) if painted_parts is None
                           else bool(painted_parts)),
+        "rebuild": bool(chosen.get("rebuild", True)) if rebuild is None else bool(rebuild),
         "face_texture_note": "",
     }
     if max_materials > 0:
@@ -865,6 +873,12 @@ def _drop_stacked(positions, faces):
 #: them in the baked mesh's shading (Blender's "auto smooth" does the same).
 CREASE_DEGREES = 60.0
 SOFT_CREASE_DEGREES = 110.0
+#: ... and inside a UV island with a normal map only past this: the map holds the
+#: fold, and along a hard edge its texels would mix two ways of facing, a thin line
+#: on the nose, the lids and between the fingers (24 Dec 2026). Where two islands
+#: meet (a crate's edges) a hard edge has texels of its own and stays, except on a
+#: character whose face or hands were rebuilt: islands meet along a nose as well.
+MAPPED_CREASE_DEGREES = 110.0
 #: ... the two ends of a sliver's short side - shorter than this share of the
 #: model's size, and than SOFT_SLIVER of the triangle's longest - shaded as one.
 SOFT_REACH = 0.0025
@@ -877,7 +891,8 @@ FACE_NORMAL_POINTS = 16
 FACE_NORMAL_AGREE = 0.3
 
 
-def _corner_normals(positions, faces, crease_degrees: float = CREASE_DEGREES, soft=None):
+def _corner_normals(positions, faces, crease_degrees: float = CREASE_DEGREES, soft=None,
+                    islands=None):
     """A normal for each corner of each triangle, shape (faces, 3, 3): the
     area-weighted average of the triangles at that corner's vertex that face
     within ``crease_degrees`` of this one.
@@ -890,7 +905,10 @@ def _corner_normals(positions, faces, crease_degrees: float = CREASE_DEGREES, so
 
     ``soft`` (bool per triangle): those fold only past SOFT_CREASE_DEGREES - a
     face, where a reduced chin is a wedge whose two sides, each shaded flat,
-    showed a line down its middle (13 Nov 2026)."""
+    showed a line down its middle (13 Nov 2026).
+
+    ``islands`` (the same triangles by their UV vertices): triangles that share a
+    UV vertex too fold only past MAPPED_CREASE_DEGREES."""
     import numpy as np
     corners = positions[faces]
     weighted = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -928,10 +946,17 @@ def _corner_normals(positions, faces, crease_degrees: float = CREASE_DEGREES, so
     starts = np.flatnonzero(np.r_[True, vertex[1:] != vertex[:-1]])
     ends = np.r_[starts[1:], len(vertex)]
     result = np.empty((len(faces) * 3, 3))
+    mapped = np.cos(np.radians(MAPPED_CREASE_DEGREES))
     for start, end in zip(starts, ends):
         rows = row[start:end]
         here = rows // 3
-        close = unit[here] @ unit[here].T >= limit[here][:, None]
+        close = unit[here] @ unit[here].T
+        if islands is not None:
+            joined = islands.ravel()[rows]
+            near = (joined[:, None] == joined[None]) & (close >= mapped)
+            close = near | (close >= limit[here][:, None])
+        else:
+            close = close >= limit[here][:, None]
         result[rows] = close.astype(np.float64) @ weighted[here]
     length = np.linalg.norm(result, axis=1, keepdims=True)
     fallback = np.repeat(unit, 3, axis=0)
@@ -2599,14 +2624,71 @@ NECK_BELOW_CHIN = 0.6
 HEAD_SPLIT_FACTOR = 4
 
 
-def _reduce(simplify, positions, faces, target: int, preserve_border: bool = False):
+#: How the library reducer is run (24 Dec 2026). In one go at its default pace
+#: (7) it takes whatever is under a threshold that rises steeply: a 428,096
+#: triangle person asked for 3,000 came out 2.7 mm from the sculpt on average
+#: and 11 mm at worst (at 1.8 m), and a 1.2 million triangle one made by
+#: marching cubes stopped at 39,798 with its fingers gone. A gentle pace, a
+#: quarter at a time, gives 1.4 and 3.1 mm, and 1.3 and 2.9 mm at exactly 3,000,
+#: in the same time.
+REDUCE_PACE = 3
+REDUCE_STEP = 4
+#: A mesh this many times its budget is first cleared of splinters: edges under
+#: SPLINTER of the middle edge length and of their own triangles' longest side.
+#: Voxel remeshes and scans are a fifth splinters, and the reducer will not
+#: collapse them ("it would turn a triangle over"), nor anything near them.
+SPLINTER = 0.25
+SPLINTER_FROM = 8
+
+
+def _without_splinters(positions, faces):
+    """The mesh with its splinters' short edges closed up."""
     import numpy as np
-    if len(faces) <= target:
-        return np.asarray(positions, np.float64), np.asarray(faces, np.int64)
-    low_positions, low_faces = simplify.simplify(
-        np.asarray(positions, np.float32), np.asarray(faces, np.int32), target_count=int(target),
-        preserve_border=preserve_border)
-    return np.asarray(low_positions, np.float64), np.asarray(low_faces, np.int64)
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    pairs = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    length = np.linalg.norm(positions[pairs[:, 0]] - positions[pairs[:, 1]], axis=1)
+    longest = np.tile(length.reshape(3, -1).max(axis=0), 3)
+    short = pairs[(length < SPLINTER * np.median(length)) & (length < SPLINTER * longest)]
+    if len(short) < 0.01 * len(pairs):
+        return positions, faces
+    count, group = connected_components(
+        coo_matrix((np.ones(len(short)), (short[:, 0], short[:, 1])), shape=(len(positions),) * 2),
+        directed=False)
+    size = np.bincount(group)
+    merged = np.stack([np.bincount(group, positions[:, k]) / size for k in range(3)], axis=1)
+    return merged, retopo.tidy(group[faces])
+
+
+def _reduce(simplify, positions, faces, target: int, preserve_border: bool = False):
+    """``faces`` reduced to ``target`` triangles by the library reducer, gently."""
+    import numpy as np
+    positions, faces = np.asarray(positions, np.float64), np.asarray(faces, np.int64)
+    if len(faces) > SPLINTER_FROM * target and not preserve_border:
+        positions, faces = _without_splinters(positions, faces)
+    while len(faces) > target:
+        before = len(faces)
+        positions, faces = simplify.simplify(
+            np.asarray(positions, np.float32), np.asarray(faces, np.int32),
+            target_count=max(int(target), before // REDUCE_STEP), agg=REDUCE_PACE,
+            preserve_border=preserve_border)
+        if len(faces) > 0.95 * before:
+            break                                 # what is left it will not collapse
+    return np.asarray(positions, np.float64), np.asarray(faces, np.int64)
+
+
+#: A sculpt whose signed volume is this much of its box, and negative, has its
+#: fronts inside: turned over before the bake. Clothes and planes enclose
+#: next to nothing either way and are left alone.
+INSIDE_OUT = 0.05
+
+
+def _inside_out(positions, faces) -> bool:
+    import numpy as np
+    a, b, c = (np.asarray(positions, np.float64)[faces[:, k]] - np.mean(positions, axis=0)
+               for k in range(3))
+    volume = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
+    return volume < -INSIDE_OUT * float(np.prod(np.ptp(positions[faces.ravel()], axis=0)))
 
 
 def _open_vertices(faces) -> int:
@@ -2955,7 +3037,8 @@ def _reduce_with_head(simplify, positions, faces, triangles: int, neck_height: f
 
 
 def _assemble(parts, low_positions, low_faces, nearest, xatlas, texture: int, padding: int,
-              priority=None, boost: float = 1.0, sculpt=None) -> dict:
+              priority=None, boost: float = 1.0, sculpt=None,
+              mapped: bool = False, round_: bool = False) -> dict:
     """The reduced mesh laid out for baking, one part (material) after another:
     each part's UVs (its own, or xatlas'), shading normals split at hard folds,
     tangents. ``nearest`` (the reduced triangle each sculpt vertex is nearest)
@@ -2995,7 +3078,9 @@ def _assemble(parts, low_positions, low_faces, nearest, xatlas, texture: int, pa
     # vertices, so a UV seam does not cut the shading.
     soft = np.concatenate([np.full(len(faces), part.get("view") is not None)
                            for part, faces in zip(parts, part_faces)])
-    corner_normals = _corner_normals(low_positions, mapping[all_faces], soft=soft)
+    corner_normals = _corner_normals(low_positions, mapping[all_faces],
+                                     MAPPED_CREASE_DEGREES if mapped and round_ else CREASE_DEGREES,
+                                     soft=soft, islands=all_faces if mapped else None)
     positions, uvs, normals, all_faces = _split_by_normal(
         low_positions[mapping], uvs, all_faces, corner_normals)
     uvs, bake_uvs = np.ascontiguousarray(uvs[:, :2]), np.ascontiguousarray(uvs[:, 2:])
@@ -4050,7 +4135,8 @@ def bake(source: Path, out_dir: Optional[Path] = None, triangles: int = DEFAULT_
          normal_map: bool = True, colours: int = 0, preset: str = "",
          detail_boost: float = DETAIL_BOOST, face_texture: bool = False,
          head_share: float = 0.0, skip_materials=(), face_layout: str = "single",
-         body_textures: int = 1, painted_parts: bool = False, max_edge: int = 0) -> dict:
+         body_textures: int = 1, painted_parts: bool = False, max_edge: int = 0,
+         rebuild: bool = True) -> dict:
     """Reduce, unwrap and bake ``source`` into a game asset. Returns what it wrote.
 
     A model with see-through materials (clear_materials) is baked in two goes -
@@ -4063,7 +4149,7 @@ def bake(source: Path, out_dir: Optional[Path] = None, triangles: int = DEFAULT_
     options = dict(texture=texture, normal_map=normal_map, colours=colours, preset=preset,
                    detail_boost=detail_boost, max_edge=max_edge)
     shaped = dict(face_texture=face_texture, head_share=head_share, face_layout=face_layout,
-                  body_textures=body_textures, painted_parts=painted_parts)
+                  body_textures=body_textures, painted_parts=painted_parts, rebuild=rebuild)
     skipped = tuple(skip_materials)
     clear = [item for item in clear_materials(source) if item[0] not in skipped]
     names = [name for name, _ in bake_materials(source)]
@@ -4083,7 +4169,7 @@ def bake(source: Path, out_dir: Optional[Path] = None, triangles: int = DEFAULT_
         # Plain: one texture, no face, no head budget - a shell, not a character.
         options["normal_map"] = False
         shell = _bake_one(source, Path(scratch), triangles=clear_triangles,
-                          skip_materials=skipped + tuple(others), **options)
+                          skip_materials=skipped + tuple(others), rebuild=False, **options)
         # One see-through part: the least solid of its materials speaks for it.
         _join_glb(Path(made["mesh"]), Path(shell["mesh"]), {"": min(item[1] for item in clear)})
         for written in shell["textures"]:
@@ -4113,7 +4199,8 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
               normal_map: bool = True, colours: int = 0, preset: str = "",
               detail_boost: float = DETAIL_BOOST, face_texture: bool = False,
               head_share: float = 0.0, skip_materials=(), face_layout: str = "single",
-              body_textures: int = 1, painted_parts: bool = False, max_edge: int = 0) -> dict:
+              body_textures: int = 1, painted_parts: bool = False, max_edge: int = 0,
+              rebuild: bool = True) -> dict:
     """Reduce, unwrap and bake ``source`` into a game asset. Returns what it wrote.
 
     ``normal_map`` adds T_<name>_Normal.png (and puts it in the .glb);
@@ -4130,7 +4217,10 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
     kept, at the body's expense. ``face_layout`` (FACE_LAYOUTS) lays the face
     texture out mirrored and/or with a strip of its own for the eyes;
     ``body_textures`` 2 gives the lower body a texture of its own. Each is
-    another material (T_<name>_Face/_Eyes/_Lower_BaseColor.png)."""
+    another material (T_<name>_Face/_Eyes/_Lower_BaseColor.png). ``rebuild``
+    builds a character's face and hands afresh over the sculpt
+    (engine/retopo.py) instead of reducing them, where they are found and there
+    is no head budget."""
     import numpy as np
     if texture < 16:
         raise PolypaintError(f"the texture size must be at least 16 px (got {texture})")
@@ -4167,6 +4257,11 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
     textured = bake_source(Path(source)) == "texture"
     obj = (read_textured(Path(source), tuple(skip_materials)) if textured
            else read_obj(Path(source)))
+    turned = bool(len(obj.faces)) and _inside_out(obj.vertices, obj.faces)
+    if turned:
+        # An engine that hides back faces would show nothing of the result, and
+        # the face was looked for from behind (its eyes came out in shreds).
+        obj.faces = np.asarray(obj.faces)[:, [0, 2, 1]]
     step("reducing the mesh", 1)
     # Reduce a welded copy: vertices that sit on top of each other (a UV seam,
     # a pole fan, pieces exported separately) are open edges to the reducer,
@@ -4233,11 +4328,23 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
     # first shows how much is hidden, and one more follows if the cuts took
     # more triangles than were kept back for them.
     ask, ask_share = target, head_share
+    limbs, rebuilt = None, None
     hidden_dropped = 0
     holes_closed = 0
     for attempt in range(4):
         neck = first_neck
-        if neck is not None and len(weld_faces) > ask:
+        rebuilt = None
+        if rebuild and neck is None and len(weld_faces) > ask:
+            # A character's face and hands built afresh; the rest reduced
+            # to meet them. None: nothing found, or it did not fit together.
+            if limbs is None:
+                limbs = retopo.Parts(simplify, _reduce, _reduce_weighted, _complexity,
+                                     _closest_on_triangles,
+                                     weld_positions, weld_faces, ask)
+            rebuilt = limbs.reduce(ask)
+        if rebuilt is not None:
+            low_positions, low_faces = rebuilt[:2]
+        elif neck is not None and len(weld_faces) > ask:
             # A body that cannot keep its shape on what the head leaves it:
             # the head's share is eased before it is given up.
             for eased in (1.0, 0.85, 0.7):
@@ -4248,9 +4355,7 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
             if head_note:
                 neck = None
         elif len(weld_faces) > ask:
-            low_positions, low_faces = simplify.simplify(
-                weld_positions.astype(np.float32), weld_faces.astype(np.int32),
-                target_reduction=1.0 - ask / len(weld_faces))
+            low_positions, low_faces = _reduce(simplify, weld_positions, weld_faces, ask)
         else:
             low_positions, low_faces = weld_positions.astype(np.float32), weld_faces.astype(np.int32)
         if len(low_faces) > ask:                # a few over: a budget is a ceiling
@@ -4701,7 +4806,8 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
                         padding=2 * padding)
     parts.extend(face_parts)
     built = _assemble(parts, low_positions, low_faces, nearest, xatlas, texture, padding,
-                      priority, boost, sculpt=sculpt)
+                      priority, boost, sculpt=sculpt,
+                      mapped=normal_map, round_=rebuilt is not None)
     positions, uvs, vertex_normals = built["positions"], built["uvs"], built["normals"]
     all_faces, part_faces, tangents = built["faces"], built["part_faces"], built["tangents"]
     step("baking the textures", 3)
@@ -4811,6 +4917,10 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
                              + f" ({share:.0%} of the surface)")
     if described:
         note += f"; textures of their own: {', '.join(described)}"
+    if turned:
+        note += "; the model was inside out (its fronts faced inwards): turned the right way"
+    if rebuilt is not None:
+        note += f"; {retopo.describe(rebuilt[2])}"
     if strand_note:
         note += f"; {strand_note}"
     if tmem_note:
@@ -4860,6 +4970,7 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
         "coverage": round(float(inside.mean()), 3),
         "detail_boost": round(boost, 2),
         "head_share": round(kept_share, 3),
+        "rebuilt": {k: v for k, v in rebuilt[2].items() if v} if rebuilt is not None else {},
         "seconds": round(time.time() - started, 1), "note": note,
         # The same, one point a line: what was made, left out or fell back, and why.
         "notes": [part.strip() for part in note.split("; ") if part.strip()],
@@ -4886,15 +4997,18 @@ def main(argv: Optional[list] = None) -> int:
                              "on with --preset n64")
     parser.add_argument("--no-face-texture", action="store_false", dest="face_texture",
                         help="one texture for the whole model")
+    parser.add_argument("--no-rebuild", action="store_false", dest="rebuild", default=None,
+                        help="reduce a character's face and hands like the rest of it")
     args = parser.parse_args(argv)
     try:
         settings = resolve_settings(args.preset, args.triangles, args.texture,
                                     args.normal_map, args.colours,
-                                    face_texture=args.face_texture)
+                                    face_texture=args.face_texture, rebuild=args.rebuild)
         result = bake(args.source, args.out_dir, settings["triangles"], settings["texture"],
                       progress=lambda name, i, n: print(f"  {i + 1}/{n} {name}", flush=True),
                       normal_map=settings["normal_map"], colours=settings["colours"],
-                      preset=settings["preset"], face_texture=settings["face_texture"])
+                      preset=settings["preset"], face_texture=settings["face_texture"],
+                      rebuild=settings["rebuild"])
     except PolypaintError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

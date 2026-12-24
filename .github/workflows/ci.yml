@@ -139,6 +139,10 @@ jobs:
       - name: Refinements suite (23 Dec corpus findings)
         run: python tests/test_refinements.py
 
+      # A person is modelled in the test; skipped where the bake extras are not.
+      - name: Rebuilt faces, hands and feet suite
+        run: python tests/test_retopo.py
+
       - name: Headless integration (synthetic exporter)
         run: python tests/run_headless_integration.py --synthetic
 

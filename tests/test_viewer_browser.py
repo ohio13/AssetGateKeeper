@@ -986,8 +986,8 @@ with sync_playwright() as playwright:
 
     def bake_state():
         return page.evaluate("""() => ({
-            pak: !document.getElementById("bake-pak-label").hidden,
-            row: !document.getElementById("bake-pak-row").hidden,
+            pak: getComputedStyle(document.getElementById("bake-pak-label")).display !== "none",
+            row: getComputedStyle(document.getElementById("bake-pak-row")).display !== "none",
             tris: document.getElementById("bake-triangles").value,
             head: document.getElementById("bake-head").value,
             layout: document.getElementById("bake-face-layout").value,

@@ -613,7 +613,8 @@ def run_bake_polypaint(source: Path, budget: "Budget", args: argparse.Namespace)
                 head_share=getattr(args, "bake_head_share", None),
                 face_layout=getattr(args, "bake_face_layout", None) or "",
                 body_textures=getattr(args, "bake_body_textures", None) or 0,
-                painted_parts=getattr(args, "bake_paint_parts", None))
+                painted_parts=getattr(args, "bake_paint_parts", None),
+                rebuild=getattr(args, "bake_rebuild", None))
         except module.PolypaintError as exc:
             LOG.error("%s", exc)
             return 2
@@ -637,7 +638,8 @@ def run_bake_polypaint(source: Path, budget: "Budget", args: argparse.Namespace)
                 head_share=getattr(args, "bake_head_share", None),
                 face_layout=getattr(args, "bake_face_layout", None) or "",
                 body_textures=getattr(args, "bake_body_textures", None) or 0,
-                painted_parts=getattr(args, "bake_paint_parts", None))
+                painted_parts=getattr(args, "bake_paint_parts", None),
+                rebuild=getattr(args, "bake_rebuild", None))
         except module.PolypaintError as exc:
             LOG.error("%s", exc)
             return 2
@@ -667,6 +669,7 @@ def run_bake_polypaint(source: Path, budget: "Budget", args: argparse.Namespace)
                              if settings.get("face_texture") else "single",
                              body_textures=settings.get("body_textures", 1),
                              painted_parts=settings.get("painted_parts", False),
+                             rebuild=settings.get("rebuild", True),
                              max_edge=budget.max_texture_edge,
                              progress=lambda name, i, n: LOG.info("bake    %d/%d %s", i + 1, n, name))
     except module.PolypaintError as exc:
@@ -1604,6 +1607,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "them, as an N64 face is (on with the n64 presets)")
     parser.add_argument("--bake-no-paint-parts", action="store_false", dest="bake_paint_parts",
                         help="with --bake: keep every small part as geometry")
+    parser.add_argument("--bake-no-rebuild", action="store_false", dest="bake_rebuild",
+                        default=None,
+                        help="with --bake: reduce a character's face and hands like "
+                             "the rest of it, instead of building them afresh (rings along the "
+                             "fingers, loops round the eyes and mouth)")
     parser.add_argument("--bake-skip-materials", default=None, metavar="NAMES",
                         help="with --bake on a textured model: leave out the materials named "
                              "(comma-separated), e.g. a game rip's outline shell or weapon")

@@ -2083,6 +2083,7 @@ if _bake_ready():
                           ({"face_texture": 1}, "face_texture must be true or false"),
                           ({"face_layout": "sideways"}, "face_layout must be one of"),
                           ({"painted_parts": "yes"}, "painted_parts must be true or false"),
+                          ({"rebuild": "yes"}, "rebuild must be true or false"),
                           ({"body_textures": 3}, "body_textures must be 1 or 2"),
                           ({"body_textures": True}, "body_textures must be 1 or 2"),
                           ({"shiny": True}, "unknown field")):

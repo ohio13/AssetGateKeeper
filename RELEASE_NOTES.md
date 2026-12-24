@@ -1,5 +1,29 @@
 # Unreleased (on `main`)
 
+* **The bake builds faces and hands afresh.** Until now one reducer did the whole
+  model: at 3,000 triangles fingers were lopsided spikes and the two halves of a
+  face did not match. Now a character's face gets loops round the eyes and mouth and
+  two halves that match, separate eyeballs become round and alike with the lids
+  closed against them, and each finger gets even rings and a blunt or rounded tip.
+  The rest is reduced to meet them, with no gap, and up to 9,000 triangles its
+  points are then moved to where the mesh lies closest to the sculpt. The face is
+  found from the shape alone, painted or not. On by default (**Rebuild face and
+  hands** in the Workstation, `--bake-no-rebuild` to turn it off), for upright
+  characters from 1,500 to 60,000 triangles; helmets, masks, mittens and robots'
+  hands are reduced as before.
+  Such a bake takes about 8 seconds longer at 3,000 triangles, 20 from 8,000 up.
+* **All bakes keep the shape better.** The reducer was run in one fast pass; it now
+  goes gently, in steps, in the same time.
+* **Smoother shading.** With a normal map, a fold inside a UV island is shaded
+  round and drawn by the map: hard edges there showed as thin lines on the nose, round
+  the eyes and between the fingers. Edges where two islands
+  meet stay hard, except on a character whose face or hands were rebuilt.
+* **Voxel remeshes and scans reduce to the number asked for.** Meshes with many
+  splinter triangles stuck far above it (39,798 for 3,000) and lost their fingers.
+* **A sculpt that is inside out is turned the right way** before the bake; the result
+  used to be invisible in an engine.
+* The Workstation's bake panel no longer shows the N64 Expansion Pak's choices for every
+  bake, and its boxes are readable again.
 * **A mended file is judged by what is in it now.** Models were remembered by path and
   modification time, so one rewritten within a tick of the file system's clock, or put
   back with its old time, kept its earlier verdict: a file that `--heal` had just

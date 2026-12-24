@@ -124,6 +124,8 @@ packages = ["agk_gate", "agk_suite", "agk_suite.server", "agk_suite.engine", "ag
 "agk_suite.server" = ["static/*", "static/vendor/*", "static/vendor/**/*"]
 "agk_suite.plugins" = ["**/*.py", "**/*.md", "**/*.mel", "**/*.ms", "**/*.json",
                        "**/*.cs", "**/*.asmdef", "**/*.meta", "**/*.gd", "**/*.cfg"]
+# The numbers the face finder was trained to (tools/train_face_finder.py).
+"agk_suite.engine" = ["*.npz"]
 "agk_vendor.tomli" = ["LICENSE", "py.typed"]
 
 [tool.setuptools.dynamic]

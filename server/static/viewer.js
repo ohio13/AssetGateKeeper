@@ -1373,6 +1373,18 @@ function applyBakePreset() {
   if (chosen.body) $("bake-body").value = chosen.body;
 }
 
+/* ", face, eyeballs and 10 fingers rebuilt" - what the bake built afresh. */
+function rebuiltParts(made) {
+  const parts = [];
+  if (!made) return "";
+  if (made.face) parts.push("face");
+  if (made.eyes) parts.push(made.eyes > 1 ? "eyeballs" : "1 eyeball");
+  if (made.fingers) parts.push(`${made.fingers} finger${made.fingers > 1 ? "s" : ""}`);
+  if (!parts.length) return "";
+  const last = parts.pop();
+  return `, ${parts.length ? `${parts.join(", ")} and ` : ""}${last} rebuilt`;
+}
+
 async function bakePolypaint() {
   const asset = state.asset;
   if (!asset) return;
@@ -1386,6 +1398,7 @@ async function bakePolypaint() {
                        face_texture: $("bake-face").checked,
                        painted_parts: $("bake-paint").checked,
                        head_share: Number($("bake-head").value),
+                       rebuild: $("bake-rebuild").checked,
                        skip_materials: Array.from(
                          document.querySelectorAll("#bake-skip input:checked"),
                          (box) => box.value),
@@ -1417,7 +1430,8 @@ async function bakePolypaint() {
       + `${result.face_texture ? " + a face texture" : ""}`
       + `${result.face_layout && result.face_layout !== "single" ? ` (${result.face_layout})` : ""}`
       + `${result.body_textures > 1 ? " + a second body texture" : ""}`
-      + `${result.head_share ? `, head ${Math.round(result.head_share * 100)}% of tris` : ""}, `
+      + `${result.head_share ? `, head ${Math.round(result.head_share * 100)}% of tris` : ""}`
+      + `${rebuiltParts(result.rebuilt)}, `
       + `${result.seconds} s`);
     // What the bake made, left out or fell back on, one point a line.
     $("bake-progress").textContent = (result.notes || []).map((line) => `- ${line}`).join("\n");

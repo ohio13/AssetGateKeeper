@@ -836,7 +836,8 @@ def bake_polypaint_asset(db_path: str | Path, data_dir: Path, asset_id: int,
                          preset: str = "", face_texture: bool | None = None,
                          head_share: float | None = None, skip_materials: tuple = (),
                          face_layout: str = "", body_textures: int = 0,
-                         painted_parts: bool | None = None) -> dict:
+                         painted_parts: bool | None = None,
+                         rebuild: bool | None = None) -> dict:
     """Make a game asset from an .obj with Polypaint: a new library asset holding
     a reduced .glb with UVs, the colours baked into its BaseColor texture and
     (unless switched off, or with the n64 presets) a normal map. ``head_share``,
@@ -860,7 +861,7 @@ def bake_polypaint_asset(db_path: str | Path, data_dir: Path, asset_id: int,
     try:
         return _bake_stored(db_path, data_dir, stored, triangles, texture, progress, normal_map,
                             colours, preset, face_texture, head_share, skip_materials,
-                            face_layout, body_textures, painted_parts)
+                            face_layout, body_textures, painted_parts, rebuild)
     finally:
         if converted is not None:
             converted.cleanup()
@@ -868,7 +869,7 @@ def bake_polypaint_asset(db_path: str | Path, data_dir: Path, asset_id: int,
 
 def _bake_stored(db_path, data_dir, stored, triangles, texture, progress, normal_map, colours,
                  preset, face_texture, head_share, skip_materials, face_layout, body_textures,
-                 painted_parts) -> dict:
+                 painted_parts, rebuild=None) -> dict:
     """bake_polypaint_asset() once the file to bake from is known."""
     problem = polypaint.bake_problem(stored)
     if problem:
@@ -878,7 +879,7 @@ def _bake_stored(db_path, data_dir, stored, triangles, texture, progress, normal
                                               face_texture=face_texture, head_share=head_share,
                                               face_layout=face_layout,
                                               body_textures=body_textures,
-                                              painted_parts=painted_parts)
+                                              painted_parts=painted_parts, rebuild=rebuild)
     except polypaint.PolypaintError as exc:
         raise WorkstationError(str(exc), 400) from exc
     with tempfile.TemporaryDirectory(prefix="agk_bake_") as scratch:
@@ -894,6 +895,7 @@ def _bake_stored(db_path, data_dir, stored, triangles, texture, progress, normal
                                     if settings["face_texture"] else "single",
                                     body_textures=settings["body_textures"],
                                     painted_parts=settings["painted_parts"],
+                                    rebuild=settings["rebuild"],
                                     progress=progress)
         except polypaint.PolypaintError as exc:
             raise WorkstationError(str(exc), 400) from exc
@@ -913,6 +915,7 @@ def _bake_stored(db_path, data_dir, stored, triangles, texture, progress, normal
             "materials": result.get("materials", 1), "note": result["note"],
             "notes": result.get("notes", []),
             "head_share": result.get("head_share", 0.0),
+            "rebuilt": result.get("rebuilt", {}),
             "face_layout": result.get("face_layout", ""),
             "body_textures": result.get("body_textures", 1),
             "textures": [{"name": Path(part["texture"]).name, "size": part["size"],
@@ -3846,12 +3849,12 @@ class Handler(BaseHTTPRequestHandler):
                                                  "colours", "preset", "face_texture",
                                                  "head_share", "skip_materials",
                                                  "face_layout", "body_textures",
-                                                 "painted_parts"})
+                                                 "painted_parts", "rebuild"})
                 if unknown:
                     raise WorkstationError(
                         f"unknown field(s) {', '.join(unknown)}; expected triangles, texture, "
                         "normal_map, colours, face_texture, head_share, skip_materials, "
-                        "face_layout, body_textures, painted_parts and/or preset", 400)
+                        "face_layout, body_textures, painted_parts, rebuild and/or preset", 400)
                 head_share = payload.get("head_share")
                 if head_share is not None and (
                         not isinstance(head_share, (int, float)) or isinstance(head_share, bool)
@@ -3883,6 +3886,9 @@ class Handler(BaseHTTPRequestHandler):
                 painted_parts = payload.get("painted_parts")
                 if painted_parts is not None and not isinstance(painted_parts, bool):
                     raise WorkstationError("painted_parts must be true or false", 400)
+                rebuild = payload.get("rebuild")
+                if rebuild is not None and not isinstance(rebuild, bool):
+                    raise WorkstationError("rebuild must be true or false", 400)
                 colours = payload.get("colours")
                 if colours is not None and (not isinstance(colours, int)
                                             or isinstance(colours, bool)
@@ -3918,13 +3924,14 @@ class Handler(BaseHTTPRequestHandler):
                               _face=face_texture,
                               _head=None if head_share is None else float(head_share),
                               _skip=tuple(skip_materials), _layout=face_layout,
-                              _body=body_textures, _paint=painted_parts):
+                              _body=body_textures, _paint=painted_parts, _rebuild=rebuild):
                     result = bake_polypaint_asset(
                         db_path, data_dir, _asset, _tris, _tex,
                         progress=lambda name, i, n: progress(name, i, n),
                         normal_map=_normal, colours=_colours, preset=_preset,
                         face_texture=_face, head_share=_head, skip_materials=_skip,
-                        face_layout=_layout, body_textures=_body, painted_parts=_paint)
+                        face_layout=_layout, body_textures=_body, painted_parts=_paint,
+                        rebuild=_rebuild)
                     publish("asset", result["asset"]["id"])
                     return result
                 job = server.jobs.submit(asset_id, bake_work, kind="bake")
