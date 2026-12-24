@@ -6,7 +6,7 @@ If you are already past that, jump to [04 Studio rollout](04-STUDIO-ROLLOUT.md).
 ## Minute 0-2: install
 
 ```
-python -m pip install "asset_gatekeeper-1.0.0-py3-none-any.whl" "trimesh>=4" "pillow>=10"
+python -m pip install "asset-gatekeeper[full]"
 asset-gatekeeper --version
 ```
 

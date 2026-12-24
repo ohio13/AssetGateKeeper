@@ -2,7 +2,7 @@
 
 **Catch an over-budget or broken 3D asset the moment it leaves Maya, Max or Blender, not three days later in a build review.**
 
-> **Please read first: an early alpha (0.1.0-alpha.1), shared as it is.**
+> **Please read first: an early alpha (0.1.0-alpha.2), shared as it is.**
 > AssetGatekeeper started as a test tool for my own private game projects. It is public in case it helps someone else, but it is not finished: expect rough edges, missing features and changes between versions. It has not been used on a real studio project yet.
 >
 > **Built with AI.** Nearly all of the code, tests and documentation were written by AI assistants (mostly Anthropic's Claude), directed and tested by one developer. Keep that in mind when you judge how far to trust it.

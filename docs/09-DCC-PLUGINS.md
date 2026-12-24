@@ -472,7 +472,7 @@ writes each failure to the Console.
      Unity.
    * **Timeout per file** (a batch of n files may take n times it),
      **Check on import** (on/off) and **Log passing assets**.
-4. Press **Test the gate**. It should say `asset-gatekeeper 0.1.0a1` (or a
+4. Press **Test the gate**. It should say `asset-gatekeeper 0.1.0a2` (or a
    later version). Anything else is the reason the checks will not run.
 
 The settings are per user and per machine (`EditorPrefs`), because the paths
