@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuilding faces and hands (engine/retopo.py), on a person modelled
+"""Rebuilding faces, hands, ears and joints (engine/retopo.py), on a person modelled
 here (tests/modelled_figure.py): nothing is downloaded and nobody's work is used."""
 
 from __future__ import annotations
@@ -173,6 +173,76 @@ try:
     halves = cKDTree(front).query(front * [-1, 1, 1])[0]
     expect("the two halves of the face match", float(np.percentile(halves, 90)) < .003,
            np.percentile(halves, [50, 90, 100]))
+
+    print("ears and joints")
+    listed = [(name, round(float(x), 3)) for limb in parts.limbs for name, x, _ in limb.joints()]
+    expect("both arms and both legs are traced, with an elbow or a knee each",
+           sorted(name for name, _ in listed if name in ("elbow", "knee")) == ["elbow"] * 2 + ["knee"] * 2,
+           listed)
+    expect("... at the same place left and right",
+           all(abs(a - b) < .025 for name in ("elbow", "knee")
+               for a, b in [[x for kind, x in listed if kind == name]]), listed)
+    expect("at least six of the eight joints get rings", what["joints"] >= 6, what)
+    limbs, parts.limbs = parts.limbs, []
+    without = parts.reduce(3000)
+    parts.limbs = limbs
+
+    def bent(at, centre, way, across, size, turn):
+        """The limb bent at a joint, weighted smoothly from one bone to the other."""
+        t = np.clip(((at - centre) @ way / size + 1) / 2, 0, 1)
+        weight = (1 - t * t * (3 - 2 * t))[:, None]
+        away = at - centre
+        around = (away * np.cos(turn) + np.cross(across, away) * np.sin(turn)
+                  + across * (away @ across)[:, None] * (1 - np.cos(turn)))
+        return at + weight * (around - away)
+
+    def bending(mesh, joint):
+        """How far (mm) a bent game mesh is off the sculpt bent the same way."""
+        out = []
+        for limb in limbs:
+            for name, x, _ in limb.joints():
+                if name != joint:
+                    continue
+                centre, way = limb.at(x)
+                size = float(np.interp((x - limb.start) / limb.step, np.arange(len(limb.sizes)),
+                                       limb.sizes)) * parts.height
+                across = np.cross(way, [0.0, 0.0, 1.0 if joint == "elbow" else -1.0])
+                across /= np.linalg.norm(across)
+                pose = (centre, way, across, size, -np.radians(100))
+                close = np.linalg.norm(body[triangles].mean(axis=1) - centre, axis=1) < 2.2 * size
+                near = np.linalg.norm(mesh[0][mesh[1]].mean(axis=1) - centre, axis=1) < 5 * size
+                out.append(off((bent(body, *pose), triangles[close]),
+                               (bent(mesh[0], *pose), mesh[1][near]))[0])
+        return float(np.mean(out))
+    # A reducer leaves long triangles down a straight limb: nothing to bend at.
+    for joint in ("elbow", "knee"):
+        plain, ringed = bending(without, joint), bending(made, joint)
+        expect(f"a bent {joint} follows the sculpt's better for its rings", ringed < 0.8 * plain,
+               (ringed, plain))
+    standing = off((body, triangles), without[:2])[0]
+    expect("... and standing still costs next to nothing", mean < standing + 0.25, (mean, standing))
+    eared = modelled_figure.head_with_ears()
+    heads = parts_of(*eared, 3000)
+    ears = heads.face.ears if heads.face else []
+    expect("two ears are found where they were modelled", len(ears) == 2
+           and all(abs(ear.middle[1] - 1.682) < .006 and abs(ear.outline.max() - .032) < .005 for ear in ears),
+           [(ear.middle, ear.outline.max()) for ear in ears])
+    built = heads.reduce(3000)
+    expect("... and built, with the head closed round them",
+           built is not None and built[2]["ears"] == 2 and uses(built[1]) == (0, 0),
+           built and (built[2], uses(built[1])))
+    reach = [float(np.abs(at[0][:, 0]).max()) for at in (built, eared)]
+    expect("... standing as far off the head as the sculpt's", abs(reach[0] - reach[1]) < .003, reach)
+    expect("with more triangles the ears are the reducer's",
+           parts_of(*eared, 8000).reduce(8000)[2]["ears"] == 0)
+    cap = modelled_figure.surface(lambda p: np.maximum(np.maximum(
+        modelled_figure._egg(p, (0, 1.70, -.02), (.108, .115, .095)),
+        -modelled_figure._egg(p, (0, 1.70, -.02), (.104, .111, .091))), p[..., 2] - .03),
+        np.array([-.12, 1.57, -.13]), np.array([.12, 1.83, .05]), .0015)
+    hidden = parts_of(np.concatenate([eared[0], cap[0]]),
+                      np.concatenate([eared[1], cap[1] + len(eared[0])]), 3000)
+    expect("ears under hair or a hood are left alone", hidden.face is None or hidden.face.ears == [],
+           hidden.face and len(hidden.face.ears))
 
     print("other sizes and models")
     for budget in (1600, 6000, 12000, 25000):
