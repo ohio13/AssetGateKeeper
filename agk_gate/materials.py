@@ -43,6 +43,7 @@ from agk_gate import texture_checks
 from agk_gate.common import (
     beside, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, mtl_file_name, mtl_libraries, np,
 )
+from agk_gate.filestamp import file_stamp
 
 try:
     from PIL import Image
@@ -154,7 +155,7 @@ def _gltf_images_near(folder: str, stamp: tuple) -> frozenset:
     """Files the .gltf files of one folder use as textures (resolved paths)."""
     from agk_gate.readers import gltf_document
     used = set()
-    for name, _modified in stamp:
+    for name, _file in stamp:
         path = Path(folder) / name
         try:
             images = gltf_document(path).get("images") or []
@@ -176,7 +177,7 @@ def used_by_gltf(texture: Path) -> bool:
     texture = Path(texture).resolve()
     for folder in (texture.parent, texture.parent.parent):
         try:
-            stamp = tuple(sorted((item.name, item.stat().st_mtime_ns) for item in folder.glob("*.gltf")))
+            stamp = tuple(sorted((item.name, file_stamp(item)) for item in folder.glob("*.gltf")))
         except OSError:
             continue
         if stamp and len(stamp) <= 200 and str(texture) in _gltf_images_near(str(folder), stamp):

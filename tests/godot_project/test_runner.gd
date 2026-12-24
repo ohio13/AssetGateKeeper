@@ -87,7 +87,8 @@ func _initialize() -> void:
 	for i in 120:
 		many.append(_full("res://loose/SM_%d.obj" % i))
 	report.plan_counts = []
-	for run in runner.plan_batches(many):
+	# The number of files alone: a long project path reaches the characters first.
+	for run in runner.plan_batches(many, GateRunner.MAX_BATCH_FILES, 1 << 30):
 		report.plan_counts.append(run.indexes.size())
 	var deep := _full("res://loose/" + "d".repeat(380))
 	var long_paths := []

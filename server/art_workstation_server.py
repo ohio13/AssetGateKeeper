@@ -91,6 +91,7 @@ import lod_manager  # noqa: E402 - the decimator
 import lod_shippable  # noqa: E402 - the decimator that keeps UVs, normals, materials
 import polypaint  # noqa: E402 - ZBrush Polypaint: preview it, bake it into a game asset
 import light_preview  # noqa: E402 - a lighter first look at a big model
+from agk_gate.filestamp import file_stamp  # noqa: E402
 from server import netguard  # noqa: E402 - shared Host policy with the dashboard
 
 DEFAULT_DB = "art_workstation.db"
@@ -1718,12 +1719,12 @@ def check_asset(db_path: str | Path, data_dir: Path, asset_id: int,
     key_parts = [str(asset_id), label]
     for relative in relatives:
         try:
-            stat = (folder / relative).stat()
-            key_parts.append(f"{relative}:{stat.st_size}:{stat.st_mtime_ns}")
+            stamp = file_stamp(folder / relative)
+            key_parts.append(f"{relative}:{stamp}")
         except OSError:
             continue
     try:
-        key_parts.append(str(rules_file.stat().st_mtime_ns))
+        key_parts.append(str(file_stamp(rules_file)))
     except OSError:
         pass
     key = "|".join(key_parts)
@@ -1782,7 +1783,7 @@ def asset_changes(db_path: str | Path, data_dir: Path, asset_id: int, since: str
     asset, old, files = _version_before(db_path, Path(data_dir), asset_id, since)
     budget, _settings, label = heal_rules(rules_path, rules_root)
     key = (str(db_path), asset["id"], old["id"], label, repr(budget),
-           tuple((str(path), path.stat().st_mtime_ns) for folder in {path.parent for path in files}
+           tuple((str(path), file_stamp(path)) for folder in {path.parent for path in files}
                  for path in sorted(folder.rglob("*")) if path.is_file()))
     if key not in _CHANGES_CACHE:
         if len(_CHANGES_CACHE) > 128:
@@ -1952,8 +1953,7 @@ _HASHES: dict = {}
 
 def _file_sha256(path: Path) -> str:
     """sha256 of a stored file, remembered while its size and time stay the same."""
-    info = path.stat()
-    key = (str(path), info.st_size, info.st_mtime_ns)
+    key = (str(path), file_stamp(path))
     if key not in _HASHES:
         if len(_HASHES) > 50_000:
             _HASHES.clear()

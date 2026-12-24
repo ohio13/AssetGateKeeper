@@ -30,7 +30,8 @@ from agk_gate.config import (
 from agk_gate.readers import (
     _bare_name, build_naming_pattern, count_degenerate_triangles, count_material_slots,
     count_triangles, count_uv_channels, _describe_unexpected, embedded_texture_sizes,
-    fbx_curves, FBX_COLLISION_PREFIXES, _fbx_reference_target, FBX_SUFFIXES, gltf_triangle_counts,
+    fbx_curves, FBX_COLLISION_PREFIXES, _fbx_reference_target, FBX_SUFFIXES, forget_files,
+    gltf_triangle_counts,
     gltf_undecodable_compression, gltf_uses_draco, HULL_CONCAVITY_TOLERANCE, hull_shape,
     is_power_of_two, lightmap_facts, lod_chains_by_name, max_bone_influences, measure_texture,
     mesh_facts, mesh_name_problem, mesh_size, _metres, _name_list, obj_colour_source, _ordinal, _percent,
@@ -1126,6 +1127,7 @@ class Gatekeeper:
             return Verdict(verdict.path, verdict.problems, verdict.metric, verdict.stats,
                            (), verdict.warnings + tuple(
                                f"--heal would: {note}" for note in result.modifications))
+        forget_files()              # what was read of it before it was mended
         healed = self._inspect(result.path)
         if healed.problems:         # belt and braces: never report a lie
             LOG.warning("healing %s did not satisfy the budget: %s",

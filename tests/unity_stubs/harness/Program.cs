@@ -201,8 +201,9 @@ static class Harness
         Result["version"] = GateRunner.Version(settings);
 
         // 8. Batches: how files are split into runs, and how verdicts find their file.
+        // The number of files alone: a long temporary folder reaches the characters first.
         var many = Enumerable.Range(0, 120).Select(i => Path.Combine(project, "Loose", "SM_" + i + ".fbx")).ToList();
-        Result["plan_counts"] = GateRunner.PlanBatches(settings, many).Select(run => run.Value.Count).ToList();
+        Result["plan_counts"] = GateRunner.PlanBatches(settings, many, GateRunner.MaxBatchFiles, int.MaxValue).Select(run => run.Value.Count).ToList();
         string deep = Path.Combine(project, "Loose", new string('d', 380));
         var long_ = Enumerable.Range(0, 60).Select(i => Path.Combine(deep, "SM_" + i + ".fbx")).ToList();
         var longRuns = GateRunner.PlanBatches(settings, long_);
