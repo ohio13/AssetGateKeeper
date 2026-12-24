@@ -24,6 +24,11 @@
   used to be invisible in an engine.
 * The Workstation's bake panel no longer shows the N64 Expansion Pak's choices for every
   bake, and its boxes are readable again.
+* **A mended file is judged by what is in it now.** Models were remembered by path and
+  modification time, so one rewritten within a tick of the file system's clock, or put
+  back with its old time, kept its earlier verdict: a file that `--heal` had just
+  repaired could still be reported as failing. The file's size and number count as
+  well now, and a repair forgets what was read before it.
 
 # v0.1.0-alpha.2 (24 Dec 2026)
 

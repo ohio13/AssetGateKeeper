@@ -23,6 +23,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from agk_gate.common import np
+from agk_gate.filestamp import file_stamp
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 
@@ -66,14 +67,18 @@ def available() -> bool:
     return True
 
 
+def forget_usd() -> None:
+    _read_cached.cache_clear()
+
+
 def read_usd(path: Path, epsilon: float = 0.0, ratio: float = 1e-6) -> UsdSummary:
-    """Everything the gate measures, read once per (path, modification time)."""
+    """Everything the gate measures, read once per path and file_stamp."""
     path = Path(path)
-    return _read_cached(str(path), path.stat().st_mtime_ns, float(epsilon), float(ratio))
+    return _read_cached(str(path), file_stamp(path), float(epsilon), float(ratio))
 
 
 @lru_cache(maxsize=8)
-def _read_cached(path_string: str, modified_ns: int, epsilon: float, ratio: float) -> UsdSummary:
+def _read_cached(path_string: str, stamp: tuple, epsilon: float, ratio: float) -> UsdSummary:
     try:
         from pxr import Usd, UsdGeom, UsdShade, UsdSkel, UsdUtils
     except ImportError as exc:

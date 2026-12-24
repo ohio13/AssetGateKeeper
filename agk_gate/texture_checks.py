@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 from agk_gate.common import np
+from agk_gate.filestamp import file_stamp
 
 try:
     from PIL import Image
@@ -160,8 +161,7 @@ _FINGERPRINTS: OrderedDict = OrderedDict()
 
 
 def _file_stamp(path) -> tuple:
-    state = Path(path).stat()
-    return str(path), state.st_mtime_ns, state.st_size
+    return (str(path), *file_stamp(path))
 
 
 def keep_decoded(path, image) -> None:

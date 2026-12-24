@@ -387,8 +387,8 @@ if wanted("unity"):
                    and sum(result["plan_long_counts"]) == 60 and len(result["plan_long_counts"]) > 2,
                    (result["plan_long_counts"], result["plan_long_chars"]))
             expect("batch plan: files are grouped by their rules.toml, order kept within a group",
-                   result["plan_mixed"] == [{"rules": str(project / "rules.toml"), "files": [0, 2]},
-                                            {"rules": str(textures / "rules.toml"), "files": [1]}],
+                   [(Path(run["rules"]), run["files"]) for run in result["plan_mixed"]]
+                   == [(project / "rules.toml", [0, 2]), (textures / "rules.toml", [1])],
                    result["plan_mixed"])
             parsed = result["parse_windows"]
             expect("verdicts find their file by path: Windows case and separators do not matter, order neither",
@@ -435,8 +435,9 @@ if wanted("unity"):
                    result["clean_environment"] == {"KEEP": "1", "PYTHONPATH": "/studio/site"},
                    result["clean_environment"])
             expect("the command line is <gate> <file> --once --json --rules <nearest rules.toml>",
-                   result["arguments"][1:] == [str(project / "Assets" / "Models" / "good.fbx"), "--once",
-                                               "--json", "--rules", str(project / "rules.toml")]
+                   [Path(item) for item in result["arguments"][1:]]
+                   == [project / "Assets" / "Models" / "good.fbx", Path("--once"), Path("--json"),
+                       Path("--rules"), project / "rules.toml"]
                    and result["arguments"][0].endswith("asset_gatekeeper.py"), result["arguments"])
             expect("Test the gate prints the version", result["version"].startswith("asset-gatekeeper")
                    or agk.__version__ in result["version"], result["version"])

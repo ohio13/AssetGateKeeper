@@ -155,8 +155,12 @@ jobs:
   # Unity 2021.3 uses) against stand-ins for UnityEngine/UnityEditor
   # (tests/unity_stubs), then driven end to end against the real gate.
   unity-plugin:
-    name: unity plug-in · compile + run (stand-in editor)
-    runs-on: ubuntu-latest
+    name: unity plug-in · compile + run (stand-in editor) · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]    # paths differ: separators, a long temporary folder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

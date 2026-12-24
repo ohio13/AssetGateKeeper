@@ -25,7 +25,8 @@ from agk_gate.common import (
     network_host, NORMAL_CONVENTION_TAGS, NORMAL_WORDS, np, TEXTURE_FORMATS, trimesh,
 )
 from agk_gate import texture_checks
-from agk_gate.usd import USD_SUFFIXES, UsdUnavailable, read_usd
+from agk_gate.filestamp import file_stamp
+from agk_gate.usd import USD_SUFFIXES, UsdUnavailable, forget_usd, read_usd
 from agk_gate.config import (
     AssetError, LIGHTMAP_UV_TOLERANCE,
 )
@@ -170,8 +171,8 @@ def load_trimesh_scene(source, outside: bool = False, **kwargs) -> object:
 
 
 @lru_cache(maxsize=8)
-def _load_scene_cached(path_string: str, modified_ns: int) -> object:
-    """One load per (path, mtime). The mtime keeps the cache honest on re-export."""
+def _load_scene_cached(path_string: str, stamp: tuple) -> object:
+    """One load per path and file_stamp, which keeps the cache honest on re-export."""
     if Path(path_string).suffix.lower() in USD_SUFFIXES:
         scene = trimesh.Scene()
         for number, (points, faces) in enumerate(usd_summary(Path(path_string)).meshes):
@@ -181,12 +182,19 @@ def _load_scene_cached(path_string: str, modified_ns: int) -> object:
     return load_trimesh_scene(path_string, outside=True, process=False)
 
 
+def forget_files() -> None:
+    """Drop every reading kept from a file: one of them was just rewritten."""
+    for cached in (_load_scene_cached, _read_fbx_cached, _fbx_tree_cached, _gltf_document_at):
+        cached.cache_clear()
+    forget_usd()
+
+
 def load_scene(path: Path) -> object:
     """Load a mesh once and reuse it across the triangle/material/geometry checks."""
     if trimesh is None:
         raise AssetError("trimesh is not installed; mesh data cannot be analysed")
     try:
-        return _load_scene_cached(str(path), path.stat().st_mtime_ns)
+        return _load_scene_cached(str(path), file_stamp(path))
     except Exception as exc:
         raise AssetError(_mesh_read_error(exc)) from exc
 
@@ -633,14 +641,14 @@ def _fbx_polygons(indices):
 
 
 @lru_cache(maxsize=8)
-def _read_fbx_cached(path_string: str, modified_ns: int, epsilon: float,
+def _read_fbx_cached(path_string: str, stamp: tuple, epsilon: float,
                      ratio: float = 1e-6) -> FbxSummary:
     if np is None:                                       # pragma: no cover
         raise AssetError("numpy is not installed; FBX cannot be analysed")
     try:
-        # One parse per file and modification time, shared with the skeleton,
+        # One parse per file and file_stamp, shared with the skeleton,
         # lightmap and preview/measure readers (_fbx_tree).
-        top = _fbx_tree_cached(path_string, modified_ns)
+        top = _fbx_tree_cached(path_string, stamp)
     except OSError as exc:
         raise AssetError(f"could not read FBX ({exc})") from exc
     objects = top.get("Objects")
@@ -891,11 +899,11 @@ def _fbx_structure(geometries, models, model_names, parents, children_of, descen
 
 def read_fbx(path: Path, epsilon: float = 0.0, ratio: float = 1e-6) -> FbxSummary:
     try:
-        modified = path.stat().st_mtime_ns
+        stamp = file_stamp(path)
     except OSError as exc:
         raise AssetError(f"could not read FBX ({exc})") from exc
     try:
-        return _read_fbx_cached(str(path), modified, float(epsilon), float(ratio))
+        return _read_fbx_cached(str(path), stamp, float(epsilon), float(ratio))
     except AssetError:
         raise
     except (ValueError, IndexError, TypeError, MemoryError) as exc:
@@ -971,7 +979,7 @@ def read_gltf_document(path: Path) -> dict:
 
 
 @lru_cache(maxsize=4)
-def _gltf_document_at(path_string: str, modified_ns: int, size: int) -> dict:
+def _gltf_document_at(path_string: str, stamp: tuple) -> dict:
     return read_gltf_document(Path(path_string))
 
 
@@ -979,10 +987,10 @@ def gltf_document(path: Path) -> dict:
     """read_gltf_document, once for all the checks of one file (they ask up to
     twenty times). Shared, so it is read and never changed."""
     try:
-        state = Path(path).stat()
+        stamp = file_stamp(path)
     except OSError:
         return read_gltf_document(path)
-    return _gltf_document_at(str(path), state.st_mtime_ns, state.st_size)
+    return _gltf_document_at(str(path), stamp)
 
 
 def _glb_json_prefix(path: Path) -> bytes:
@@ -1759,14 +1767,14 @@ def _percent(value: float) -> str:
 
 
 @lru_cache(maxsize=1)
-def _fbx_tree_cached(path_string: str, modified_ns: int) -> dict:
+def _fbx_tree_cached(path_string: str, stamp: tuple) -> dict:
     return {node.name: node for node in parse_fbx_binary(Path(path_string).read_bytes())}
 
 
 def _fbx_tree(path: Path) -> dict:
     """The parsed FBX, shared by the skeleton and lightmap readers of one check."""
     try:
-        return _fbx_tree_cached(str(path), path.stat().st_mtime_ns)
+        return _fbx_tree_cached(str(path), file_stamp(path))
     except AssetError:
         raise
     except OSError as exc:
