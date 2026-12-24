@@ -147,6 +147,7 @@ output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12p
 .kv .v { font-variant-numeric: tabular-nums; }
 .field { margin-top: 14px; display: grid; gap: 8px; }
 .field[hidden] { display: none; }   /* display:grid beat the hidden attribute */
+.inspector .field .row[hidden], label.check[hidden] { display: none; }   /* the N64 Expansion Pak's choices showed for every bake */
 .field label { font-size: 12px; color: var(--muted); }
 select, input[type=text], textarea, #note-author, #review-name,
 #signin-user, #signin-password {
@@ -245,7 +246,7 @@ body.rules-open { --rail: 430px; }
 
 /* ------------------------------------------------------------ inspector */
 .inspector h2.section { margin-top: 20px; }
-.inspector .field .row { display: flex; gap: 6px; align-items: center; }
+.inspector .field .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .lod-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 10px; }
 .lod-row { display: grid; grid-template-columns: 44px 1fr auto auto; gap: 6px; align-items: center;
   font-size: 12px; background: var(--panel-2); border: 1px solid var(--line);

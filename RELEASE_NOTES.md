@@ -17,6 +17,8 @@
   splinter triangles stuck far above it (39,798 for 3,000) and lost their fingers.
 * **A sculpt that is inside out is turned the right way** before the bake; the result
   used to be invisible in an engine.
+* The Workstation's bake panel no longer shows the N64 Expansion Pak's choices for every
+  bake, and its boxes are readable again.
 
 # v0.1.0-alpha.2 (24 Dec 2026)
 
