@@ -647,6 +647,8 @@ class _Limb:
             places.append(place)
             sizes.append(size)
         self.places, self.sizes = np.array(places[2:]).reshape(-1, 3), np.array(sizes[2:])
+        self.top = self.start + self.step * (len(self.places) - 1)
+        self.other = self.top                   # how far the other one of the pair was traced
 
     def section(self, x: float, centre, way):
         import numpy as np
@@ -666,11 +668,13 @@ class _Limb:
         """[(which, how far from the end, half the length of its band)]: the elbow or
         knee, and the last whole ring before the trunk."""
         import numpy as np
-        top = self.start + self.step * (len(self.places) - 1)
+        top = self.top
         low, share, least = (0.11, 0.54, 0.10) if self.arm else (0.17, 0.57, 0.16)
         if top - low < least:
             return []
-        middle = low + share * (top - low)
+        middle = low + share * (max(top, self.other) - low)
+        if middle > top - 0.03:
+            return []
         # A bent limb says itself where it bends.
         x = np.arange(low + 0.3 * (top - low), low + 0.75 * (top - low), self.step)
         x = x[(x > self.start + 0.03) & (x < top - 0.03)]
@@ -2320,6 +2324,11 @@ class Parts:
                 self.limbs.append(_Limb(self.near, self.near_faces, graph, end, height, True))
         if len(self.hands) == 2 and len(feet) == 2:
             self.limbs += [_Limb(self.near, self.near_faces, graph, end, height, False) for end in feet]
+        # Two arms are as long as each other, though one that rests against the chest
+        # was not traced as far: their elbows are at the same place.
+        for pair in ([limb for limb in self.limbs if limb.arm is arm] for arm in (True, False)):
+            for limb in pair:
+                limb.other = max(other.top for other in pair)
         return len(ends) >= 3
 
     def _find_the_face(self, body: bool) -> None:

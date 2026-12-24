@@ -182,6 +182,14 @@ try:
     expect("... at the same place left and right",
            all(abs(a - b) < .025 for name in ("elbow", "knee")
                for a, b in [[x for kind, x in listed if kind == name]]), listed)
+    arms = [limb for limb in parts.limbs if limb.arm]
+    whole = [limb.joints()[0][1] for limb in arms]
+    kept = arms[0].places, arms[0].top
+    arms[0].places, arms[0].top = arms[0].places[:-5], arms[0].top - .05
+    short = arms[0].joints()[0][1]
+    arms[0].places, arms[0].top = kept
+    expect("... also when one arm could not be traced as far as the other",
+           abs(short - whole[0]) < .012, (short, whole))
     expect("at least six of the eight joints get rings", what["joints"] >= 6, what)
     limbs, parts.limbs = parts.limbs, []
     without = parts.reduce(3000)
