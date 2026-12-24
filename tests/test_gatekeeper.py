@@ -912,6 +912,46 @@ expect("the tag matches the documented wording",
        mesh_verdict.tag == "PASSED WITH HEALING: Stripped 1 degenerate face", mesh_verdict.tag)
 expect("the mesh file was actually rewritten",
        digest(mesh_dir / "broken_glass.obj") != mesh_before)
+
+
+class _SameTick:
+    """The healer, its mended file with the time the broken one had: a repair
+    within one tick of the file system's clock."""
+
+    def heal(self, path, checker):
+        before = path.stat()
+        result = healer_obj.heal(path, checker)
+        os.utime(result.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return result
+
+
+shutil.copy(DROP / "broken_glass.obj", mesh_dir / "same_tick.obj")
+same_tick = agk.Gatekeeper(heal_budget, healer=_SameTick()).check(mesh_dir / "same_tick.obj")
+expect("a repair that leaves the file's time as it was is judged by the mended file (24 Dec 2026)",
+       same_tick.passed, same_tick.reason)
+
+
+def _swapped(name, before, after, replaced=False):
+    """What the gate counts in a file read once, then changed with its time kept."""
+    target = mesh_dir / name
+    target.write_bytes(before)
+    state = target.stat()
+    first = agk.count_triangles(target)
+    if replaced:                                    # as exporters and the healer save
+        (mesh_dir / "beside.tmp").write_bytes(after)
+        os.replace(mesh_dir / "beside.tmp", target)
+    else:
+        target.write_bytes(after)
+    os.utime(target, ns=(state.st_atime_ns, state.st_mtime_ns))
+    return first, agk.count_triangles(target)
+
+
+_POINTS = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+expect("another size at the same time is read again",
+       _swapped("SM_Size.obj", _POINTS + b"f 1 2 3\n", _POINTS + b"f 1 2 3\nf 1 2 4\n") == (1, 2))
+expect("... and so is another file of the same size and time",
+       _swapped("SM_Same.obj", _POINTS + b"f 1 2 3\n#######\n", _POINTS + b"f 1 2 3\nf 1 2 4\n",
+                replaced=True) == (1, 2))
 expect("the healed mesh still has geometry",
        agk.count_triangles(mesh_dir / "broken_glass.obj") >= 1)
 

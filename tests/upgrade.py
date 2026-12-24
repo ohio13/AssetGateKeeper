@@ -2,6 +2,7 @@
 """Upgrade the last published release to this checkout, with real data in it.
 
     python tests/upgrade.py                    from the newest release on PyPI
+                                               older than this checkout
     python tests/upgrade.py --from 0.1.0a1     from this one
     python tests/upgrade.py --keep DIR         leave the environment there
 
@@ -25,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -95,6 +97,11 @@ def make_project(folder: Path) -> None:
     (folder / "bad name.png").write_bytes(png(64, 64))
     (folder / "T_Huge_BaseColor.png").write_bytes(png(8192, 64))
     (folder / "SM_Broken.obj").write_bytes(b"v 0 0 zero\nf 1 2 3\n")
+
+
+def checkout_version() -> str:
+    text = (ROOT / "agk_gate" / "__init__.py").read_text(encoding="utf-8")
+    return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 
 # --- the environment ----------------------------------------------------------
@@ -181,6 +188,11 @@ def words_of(row: dict) -> str:
     return "; ".join(str(p) for p in (row.get("problems") or []))
 
 
+def arrived(before: dict, after: dict) -> int:
+    """How many verdicts a dashboard took in between two summaries."""
+    return after["totals"]["total"] - before["totals"]["total"]
+
+
 # --- the test -----------------------------------------------------------------
 
 def main() -> int:
@@ -197,7 +209,10 @@ def main() -> int:
     project, ruled = base / "project", base / "ruled"
     try:
         print("1. the published release")
-        env.pip("asset-gatekeeper[full]" + (f"=={options.old}" if options.old else ""))
+        # Between a release and the next version number the checkout is as new as
+        # what is published: "0.1.0a2 -> 0.1.0a2" is no upgrade (24 Dec 2026).
+        env.pip("asset-gatekeeper[full]"
+                + (f"=={options.old}" if options.old else f"<{checkout_version()}"))
         old_version = env.version()
         print(f"  (from {old_version})")
         make_project(project)
@@ -271,11 +286,14 @@ def main() -> int:
         expect("... is compared with it", status == 200 and "shape" in json.dumps(changes).lower(),
                changes)
         after, after_ruled = env.check(project), env.check(ruled)
-        env.run("asset-gatekeeper", project, "--once", "--telemetry-url",
-                health + "/api/telemetry", ok=False)
+        # Files new to the dashboard: of those it knows it keeps only what changed, so
+        # two releases that judge alike would have nothing to show.
+        shutil.copytree(project, base / "fresh")
+        env.run("asset-gatekeeper", base / "fresh", "--once", "--recursive",
+                "--telemetry-url", health + "/api/telemetry", ok=False)
         _, summary_new = call(health + "/api/summary")
-        expect("the new gate's verdicts reach the upgraded dashboard", summary_new != summary_after,
-               summary_new)
+        expect("the new gate's seven verdicts reach the upgraded dashboard",
+               arrived(summary_after, summary_new) == 7, (summary_after, summary_new))
 
         print("5. verdicts that changed are the ones the notes announce")
         for where, old, new in (("no rules.toml", before, after),
@@ -304,14 +322,16 @@ def main() -> int:
         old_env.run("asset-gatekeeper", base / "elsewhere", "--once", "--recursive",
                     "--telemetry-url", health + "/api/telemetry", ok=False)
         _, then = call(health + "/api/summary")
-        expect("an old gate reports to the new dashboard", first != then, then)
+        expect("an old gate reports its seven to the new dashboard", arrived(first, then) == 7,
+               (first, then))
         env.down()
         health, _ = old_env.up()
         _, first = call(health + "/api/summary")
-        env.run("asset-gatekeeper", project, "--once", "--telemetry-url",
-                health + "/api/telemetry", ok=False)
+        env.run("asset-gatekeeper", project, "--once", "--recursive", "--no-cache",
+                "--telemetry-url", health + "/api/telemetry", ok=False)
         _, then = call(health + "/api/summary")
-        expect("the new gate reports to an old dashboard", first != then, then)
+        expect("the new gate reports its seven to an old dashboard", arrived(first, then) == 7,
+               (first, then))
         old_env.down()
     finally:
         env.down()
