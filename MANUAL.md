@@ -118,7 +118,7 @@ taking the file away from the artist.
 | Texture name suffixes | on | `_Albedo`, `_Normal`, `_Roughness`, configurable |
 | PBR albedo range | on | pure black/white albedo is a bug, not a style |
 | Broken references | **on** | `.gltf` pointing at a texture nobody shipped |
-| Degenerate triangles | **on** (zero-area = fail) | poison for Nanite and ray tracing |
+| Degenerate triangles | **on** (over 1% of a mesh = fail, fewer = note) | cracks and bad shading |
 | Bone influences per vertex | on, 4 | mobile/web GPU limit |
 | UV channels | on, 4 | engines stop at 4–8 |
 | Unbaked transforms / pivots | **off** | opt-in: a door hinged at its edge is centred wrong *by design* |
@@ -333,7 +333,7 @@ max_triangles      = 50000
 max_material_slots = 3
 max_bone_influences = 4
 max_uv_channels    = 4
-allow_degenerate   = false
+degenerate         = "auto"
 degenerate_ratio   = 1e-06
 degenerate_epsilon = 0.0
 check_references   = true      # broken texture/buffer links fail the asset

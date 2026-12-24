@@ -201,6 +201,85 @@ GLB_MAGIC = b"glTF"
 GLB_JSON_CHUNK = 0x4E4F534A  # 'JSON'
 
 
+# --- #
+# Files a model points at
+# --- #
+
+def network_host(written) -> str:
+    """The computer a path names (``\\\\server\\share\\wood.png`` -> "server"), or "".
+
+    ``\\\\?\\C:\\`` and ``\\\\.\\`` are Windows' own spellings of a local path."""
+    text = str(written).replace("\\", "/")
+    if text[:8].lower() == "//?/unc/":
+        text = "//" + text[8:]
+    if not text.startswith("//"):
+        return ""
+    host = text[2:].split("/", 1)[0]
+    return "" if host in ("?", ".") else host.lower()
+
+
+def beside(model: Path, written: str) -> Path:
+    """Where the file ``written`` in ``model`` is: relative to the model's folder.
+
+    A path on another computer is not followed unless the model is on that
+    computer too. On Windows, only asking whether ``\\\\server\\share\\x.png``
+    exists signs in to that server with the user's account, so a downloaded model
+    could collect a login. What comes back for one is a path that does not exist."""
+    folder = Path(model).parent
+    text = str(written).replace("\\", "/")
+    host = network_host(text)
+    if host and host != network_host(folder):
+        return folder / ".agk-not-followed" / (text.rsplit("/", 1)[-1] or "file")
+    return folder / text
+
+
+#: Options of a .mtl map line, and how many words follow each at most
+#: (-o, -s and -t take one to three numbers).
+_MTL_OPTIONS = {"-blendu": 1, "-blendv": 1, "-boost": 1, "-mm": 2, "-o": 3, "-s": 3, "-t": 3,
+                "-texres": 1, "-clamp": 1, "-bm": 1, "-imfchan": 1, "-type": 1, "-cc": 1}
+
+
+def _is_number(word: str) -> bool:
+    try:
+        float(word)
+        return True
+    except ValueError:
+        return False
+
+
+def mtl_file_name(written: str) -> str:
+    """The file name in the rest of a map line (``-bm 0.5 my wood_Normal.png``),
+    with the spaces it has; "" when the line names none."""
+    rest = written.strip()
+    while rest.startswith("-"):
+        word, _, after = rest.partition(" ")
+        if word.lower() not in _MTL_OPTIONS:
+            break                           # a file name that starts with a dash
+        rest = after.strip()
+        for step in range(_MTL_OPTIONS[word.lower()]):
+            value, _, after = rest.partition(" ")
+            if word.lower() in ("-o", "-s", "-t", "-mm", "-boost", "-bm", "-texres") \
+                    and not _is_number(value):
+                break
+            rest = after.strip()
+    return rest.strip('"')
+
+
+def mtl_libraries(folder: Path, written: str) -> list[str]:
+    """The .mtl files an OBJ's ``mtllib`` line names. The format allows several,
+    parted by spaces, and exporters write one whose name has spaces in it
+    (Blender's "my rock.mtl"): the whole line when there is such a file."""
+    rest = written.strip()
+    if rest.startswith('"') and rest.count('"') == 2 and rest.endswith('"'):
+        return [rest.strip('"')]
+    words = rest.split()
+    if len(words) < 2 or beside(Path(folder) / "x", rest).is_file():
+        return [rest] if rest else []
+    if all(word.lower().endswith(".mtl") for word in words):
+        return words
+    return [rest]
+
+
 def engine_module(name: str):
     """engine/<name>.py from a downloaded copy, or agk_suite.engine when installed."""
     import importlib

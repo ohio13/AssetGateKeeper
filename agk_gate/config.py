@@ -56,6 +56,8 @@ RULE_SEVERITY: dict[str, str] = {
     **HEALTH_RULES,
 }
 SEVERITIES = ("fail", "warn", "off")
+#: Up to this share of a mesh, triangles with no area are a note ([mesh] degenerate = "auto").
+DEGENERATE_SHARE = 0.01
 #: Rules the healer repairs even where they only note.
 HEALABLE_NOTES = ("naming", "power_of_two")
 
@@ -87,7 +89,7 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Mesh health", (
         ("broken_vertices", "Corrupt vertex positions"),
         ("unweighted", "Skinned vertices no bone moves"),
-        ("degenerate", "Triangles with no area"), ("flipped_faces", "Faces pointing the wrong way"),
+        ("degenerate", "Triangles with no area (a few are only noted)"), ("flipped_faces", "Faces pointing the wrong way"),
         ("normals", "Missing or broken normals"), ("uvs", "Missing or broken UVs"),
         ("skin_weights", "Bone weights that do not add up to 1"),
         ("duplicate_faces", "The same face twice"), ("stray_vertices", "A vertex far from the model"),
@@ -134,15 +136,16 @@ class Budget:
     # Deep data profiling: the bottlenecks that survive an art review.
     max_bone_influences: int = 4          # per-vertex weights; mobile/web GPUs cap at 4
     max_uv_channels: int = 4              # TEXCOORD_n sets; most engines stop at 4-8
-    allow_degenerate: bool = False        # zero-area triangles: poison for Nanite / RT
+    allow_degenerate: bool = False        # zero-area triangles
     # A triangle is degenerate when it is flat - its area is at most
     # degenerate_ratio x (longest edge)^2 - or two corners are the same point.
     # That judges shape, not size: a fixed area cut-off called every triangle of
     # a real-scale 1 mm glTF prop "degenerate" (6 Nov corpus test).
     degenerate_ratio: float = 1e-6
-    # What a degenerate triangle does: "block" (fail, the default), "warn" (pass
-    # with a note) or "allow". allow_degenerate = true is the same as "allow".
-    degenerate_mode: str = "block"
+    # What a degenerate triangle does: "auto" (the default: a few pass with a note,
+    # more than DEGENERATE_SHARE of the mesh fail), "block" (one is enough), "warn"
+    # (pass with a note) or "allow". allow_degenerate = true is the same as "allow".
+    degenerate_mode: str = "auto"
     # Optional: mesh names must start with one of these (["SM_", "SK_"]).
     # Off by default. The same rule runs in the gate (file name) and in every
     # DCC panel (object name), so Maya, Max, Blender and Unreal agree.
@@ -312,7 +315,7 @@ class Budget:
         if rule == "degenerate":
             if self.allow_degenerate:
                 return "off"
-            return {"block": "fail", "warn": "warn", "allow": "off"}[self.degenerate_mode]
+            return {"auto": "fail", "block": "fail", "warn": "warn", "allow": "off"}[self.degenerate_mode]
         if rule == "normal_maps":
             return self.normal_check
         if rule == "packed_masks":
@@ -320,6 +323,24 @@ class Budget:
         if rule == "engine_map":           # follows the packed-mask switch, never fails
             return "off" if self.severity_of("packed_masks") == "off" else "warn"
         return RULE_SEVERITY.get(rule, "fail")
+
+    def degenerate_finding(self, count: int, total: int) -> tuple[str, str]:
+        """("fail" | "warn" | "off", the sentence) for ``count`` flat triangles of
+        ``total``. Engines drop them on import (Unreal's Remove Degenerates is on by
+        default), so one in 262,267 is worth a note, not a failed build; a mesh made
+        of them has gone wrong somewhere (23 Dec 2026)."""
+        level = self.severity_of("degenerate") if count else "off"
+        if level == "off":
+            return "off", ""
+        share = count / max(total, count)
+        if level == "fail" and self.degenerate_mode != "block" and share <= DEGENERATE_SHARE:
+            level = "warn"
+        part = "under 1%" if share < 0.01 else f"{share:.0%}"
+        what = f"{count:,} degenerate triangle{'s' if count > 1 else ''} (no area; {part} of the mesh)"
+        if level == "fail":
+            return level, what + ": an importer that drops them leaves cracks, one that keeps them shades them " \
+                                 "wrong; clean up the mesh"
+        return level, what + ": importers drop them; dissolve them if you are in there anyway"
 
     def sort_findings(self, problems, warnings=()) -> tuple[tuple, tuple]:
         """Each finding where its rule's severity puts it: (problems, warnings).
@@ -423,8 +444,8 @@ class Budget:
                               "or drop the [texture] table and use the defaults.")
         object.__setattr__(self, "texture_suffixes", texture_suffixes)
         object.__setattr__(self, "pbr_suffixes", pbr_suffixes)
-        if self.degenerate_mode not in ("block", "warn", "allow"):
-            raise ConfigError("budget degenerate must be \"block\", \"warn\" or \"allow\", got "
+        if self.degenerate_mode not in ("auto", "block", "warn", "allow"):
+            raise ConfigError("budget degenerate must be \"auto\", \"block\", \"warn\" or \"allow\", got "
                               f"{self.degenerate_mode!r}")
         prefixes = tuple(str(item).strip() for item in (self.mesh_name_prefixes or ()))
         if any(not item for item in prefixes):

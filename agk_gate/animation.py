@@ -111,8 +111,8 @@ def clips_of(path: Path) -> list[Clip]:
 
 
 def _gltf_clips(path: Path) -> list[Clip]:
-    from agk_gate.readers import _accessor_numpy, gltf_undecodable_compression, read_gltf_document
-    document = read_gltf_document(path)
+    from agk_gate.readers import _accessor_numpy, gltf_undecodable_compression, gltf_document
+    document = gltf_document(path)
     nodes = document.get("nodes") or []
     accessors = document.get("accessors") or []
     closed = bool(gltf_undecodable_compression(path))
@@ -240,8 +240,8 @@ def bones_of(path: Path) -> tuple[list[str], list[str]]:
 
 
 def _gltf_bones(path: Path) -> tuple[list[str], list[str]]:
-    from agk_gate.readers import _gltf_local_matrix, read_gltf_document
-    document = read_gltf_document(path)
+    from agk_gate.readers import _gltf_local_matrix, gltf_document
+    document = gltf_document(path)
     nodes = document.get("nodes") or []
     joints = {joint for skin in document.get("skins") or [] for joint in skin.get("joints") or []
               if isinstance(joint, int) and 0 <= joint < len(nodes)}

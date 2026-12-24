@@ -27,8 +27,10 @@ reads DirectX, Unity, Godot, Blender and glTF read OpenGL.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
@@ -147,10 +149,68 @@ def opened(source):
     return io.BytesIO(source) if isinstance(source, (bytes, bytearray, memoryview)) else source
 
 
+#: The file read last, decoded: the size check proves a texture decodes, and the
+#: checks after it read the same pixels. (path, modified, size) -> image.
+_DECODED: dict = {}
+#: What was read from an image, by its bytes: one texture is judged as a file and
+#: again for every model that uses it, and copies of it are common.
+_REMEMBERED: OrderedDict = OrderedDict()
+_REMEMBER = 4096
+_FINGERPRINTS: OrderedDict = OrderedDict()
+
+
+def _file_stamp(path) -> tuple:
+    state = Path(path).stat()
+    return str(path), state.st_mtime_ns, state.st_size
+
+
+def keep_decoded(path, image) -> None:
+    """Keep this decoded image until the next one (or forget_decoded)."""
+    _DECODED.clear()
+    if int(getattr(image, "n_frames", 1) or 1) == 1:
+        _DECODED[_file_stamp(path)] = image
+
+
+def forget_decoded() -> None:
+    _DECODED.clear()
+
+
+def image_of(source):
+    """The first frame of a file or packed bytes, as a Pillow image."""
+    if _DECODED and not isinstance(source, (bytes, bytearray, memoryview)):
+        held = _DECODED.get(_file_stamp(source))
+        if held is not None:
+            return held.copy()
+    image = Image.open(opened(source))
+    image.seek(0)
+    return image
+
+
+def _fingerprint(source) -> bytes:
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        return hashlib.blake2b(source, digest_size=16).digest()
+    stamp = _file_stamp(source)
+    if stamp not in _FINGERPRINTS:
+        _FINGERPRINTS[stamp] = hashlib.blake2b(Path(source).read_bytes(), digest_size=16).digest()
+        while len(_FINGERPRINTS) > _REMEMBER:
+            _FINGERPRINTS.popitem(last=False)
+    return _FINGERPRINTS[stamp]
+
+
+def remembered(source, what: tuple, read):
+    """``read()``, or its answer from before for the same image bytes and ``what``.
+    An image that cannot be read raises every time."""
+    key = (_fingerprint(source), what)
+    if key not in _REMEMBERED:
+        _REMEMBERED[key] = read()
+        while len(_REMEMBERED) > _REMEMBER:
+            _REMEMBERED.popitem(last=False)
+    return _REMEMBERED[key]
+
+
 def _pixels(source, nearest: bool = False):
     """RGB(A) as floats 0-1, at most ANALYSIS_EDGE on the long side."""
-    with Image.open(opened(source)) as image:
-        image.seek(0)
+    with image_of(source) as image:
         mode = "RGBA" if "A" in image.getbands() else "RGB"
         image = image.convert(mode)
         width, height = image.size
@@ -231,9 +291,13 @@ def normal_findings(source, expected: str, claimed: Optional[str] = None,
     if claimed is None:
         claimed = normal_name_convention(source)[1]
     try:
-        pixels = _pixels(source)
+        return list(remembered(source, ("normal", expected, claimed, by_format),
+                               lambda: _judge_normal(_pixels(source), expected, claimed, by_format)))
     except Exception:              # unreadable: the size check already says so
         return []
+
+
+def _judge_normal(pixels, expected: str, claimed: str, by_format: str) -> list[str]:
     rgb = pixels[..., :3] * 2.0 - 1.0
     findings = []
     blue = pixels[..., 2]
@@ -290,11 +354,16 @@ def normal_findings(source, expected: str, claimed: Optional[str] = None,
 
 def mask_findings(source, layout: tuple) -> list[str]:
     """``layout``: what red, green and blue hold; "" for a channel nothing reads."""
-    said = ", ".join(role or "unused" for role in layout)
+    layout = tuple(layout)
     try:
-        pixels = _pixels(source, nearest=True)
+        return list(remembered(source, ("mask", layout),
+                               lambda: _judge_mask(_pixels(source, nearest=True), layout)))
     except Exception:
         return []
+
+
+def _judge_mask(pixels, layout: tuple) -> list[str]:
+    said = ", ".join(role or "unused" for role in layout)
     channels = [pixels[..., index] for index in range(3)]
     findings = []
     read = [index for index, role in enumerate(layout) if role]

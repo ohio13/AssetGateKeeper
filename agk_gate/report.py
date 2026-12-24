@@ -25,7 +25,7 @@ from agk_gate.common import (
     USER_AGENT,
 )
 from agk_gate.config import (
-    Verdict,
+    RULE_WORDS, Verdict,
 )
 from agk_gate.audit import (
     _utc_now,
@@ -230,6 +230,28 @@ def printable(text: str) -> str:
     return _CONTROL.sub(lambda match: f"\\x{ord(match.group()):02x}", str(text))
 
 
+#: From this many assets on, a run ends with what it found most.
+SUMMARY_FROM = 20
+
+
+def _ranked(counts: dict) -> list:
+    """Most first, then by name: the same run always prints the same line."""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+def _most_common(counts: dict, unnamed: str = "other", shown: int = 6) -> str:
+    """{"naming": 1100, ...} as "name does not follow the convention (1,100), ..."."""
+    words = {rule: said for _group, rules in RULE_WORDS for rule, said in rules}
+    ranked = _ranked(counts)
+    parts = []
+    for rule, count in ranked[:shown]:
+        said = words.get(rule, rule.replace("_", " ")) if rule else unnamed
+        parts.append(f"{said[:1].lower()}{said[1:]} ({count:,})")
+    if len(ranked) > shown:
+        parts.append(f"and {len(ranked) - shown} more kinds")
+    return ", ".join(parts)
+
+
 class Reporter:
     """Formats verdicts as one terminal line each, with optional ANSI colour."""
 
@@ -248,6 +270,8 @@ class Reporter:
         self.notifier = notifier
         self.passed = 0
         self.failed = 0
+        #: rule -> how many assets it failed, and how many it noted ("" = no rule).
+        self.by_rule: tuple[dict, dict] = ({}, {})
         # Kept only for --report (JUnit / SARIF): a watch that runs for weeks
         # must not hold every verdict it ever printed.
         self.keep_verdicts = False
@@ -283,6 +307,10 @@ class Reporter:
         if self.keep_verdicts:
             with self._lock:
                 self.verdicts.append(verdict)
+        with self._lock:
+            for counts, findings in zip(self.by_rule, (verdict.problems, verdict.warnings)):
+                for rule in {getattr(item, "rule", "") for item in findings}:
+                    counts[rule] = counts.get(rule, 0) + 1
         # Telemetry mirrors the local verdict; it never influences it.
         if self.telemetry is not None:
             self.telemetry.submit(verdict)
@@ -305,6 +333,10 @@ class Reporter:
                     "warnings": list(verdict.warnings),
                     # Numbers behind the metric: triangles, memory_kb, texel density...
                     "stats": {name: value for name, value in verdict.stats},
+                    # The rule behind each problem and each warning, in the same order
+                    # ("" = none), as [severity] in rules.toml names it.
+                    "problem_rules": [getattr(item, "rule", "") for item in verdict.problems],
+                    "warning_rules": [getattr(item, "rule", "") for item in verdict.warnings],
                 }), flush=True)
             return
 
@@ -329,7 +361,9 @@ class Reporter:
                 totals: Sequence["Verdict"] = ()) -> None:
         total = self.passed + self.failed
         if self.json_mode:
-            document = {"total": total, "passed": self.passed, "failed": self.failed}
+            document = {"total": total, "passed": self.passed, "failed": self.failed,
+                        "failed_by_rule": dict(_ranked(self.by_rule[0])),
+                        "noted_by_rule": dict(_ranked(self.by_rule[1]))}
             if skipped is not None:
                 document["skipped"] = skipped
             # [[totals]] over budget fail the run (exit 1) without being an asset:
@@ -343,6 +377,15 @@ class Reporter:
             print(json.dumps({"summary": document}), flush=True)
             return
         LOG.info("%d asset(s): %d passed, %d failed", total, self.passed, self.failed)
+        if total >= SUMMARY_FROM:
+            for title, counts in zip(("what failed", "notes"), self.by_rule):
+                if counts:
+                    LOG.info("  %s: %s", title, _most_common(counts, "other" if title == "notes"
+                                                             else "could not be read"))
+            named = self.by_rule[1].get("naming", 0)
+            if named > total * 0.3:
+                LOG.info("  hint: %d names follow no convention the gate knows; --wizard sets yours, and "
+                         "[severity] naming = \"off\" in rules.toml stops the notes", named)
         if skipped and skipped.get("total"):
             LOG.info("%s", describe_skipped(skipped))
         below = (skipped or {}).get("not_recursive", 0)
@@ -356,6 +399,10 @@ class Reporter:
             self.telemetry.close(timeout)
         if self.notifier is not None:
             self.notifier.close(timeout)
+
+
+#: Parts of a model, never an asset by themselves: a glTF's buffer, an OBJ's materials.
+COMPANION_SUFFIXES = (".bin", ".mtl")
 
 
 def skipped_files(files: Iterable[Path], exclude: Sequence[str] = (), scope=None) -> dict:
@@ -381,6 +428,8 @@ def skipped_files(files: Iterable[Path], exclude: Sequence[str] = (), scope=None
             outside += 1
             continue
         suffix = path.suffix.lower()
+        if suffix in COMPANION_SUFFIXES:
+            continue                    # read with the model it belongs to
         if suffix not in TRACKED_SUFFIXES:
             key = suffix or "(no extension)"
             unsupported[key] = unsupported.get(key, 0) + 1

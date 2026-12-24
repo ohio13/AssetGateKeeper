@@ -178,9 +178,10 @@ QUESTIONS: tuple[Question, ...] = (
         Choice("none", "None of these", ("no", "off")),
     ), ("none",), True),
     Question("broken_geometry", "Broken or degenerate geometry (zero-area triangles):", (
-        Choice("block", "Block: the asset fails", ("fail", "strict")),
-        Choice("warn", "Warn: the asset passes with a note", ("note", "lenient")),
-    ), ("block",), False),
+        Choice("auto", "A few are a note, more than 1% of a mesh fail", ("default", "few")),
+        Choice("block", "Block: one is enough to fail the asset", ("fail", "strict")),
+        Choice("warn", "Warn: the asset always passes with a note", ("note", "lenient")),
+    ), ("auto",), False),
 )
 QUESTION_BY_KEY = {question.key: question for question in QUESTIONS}
 #: Keys an answers file may hold besides the questions.
@@ -566,8 +567,8 @@ def build_rules(answers: dict, folder: str = "<folder>", today: Optional[str] = 
     add(f"max_bone_influences = {base['influences']}")
     out.extend(_wrap(source("uv", "UV sets per mesh")))
     add(f"max_uv_channels = {base['uv']}")
-    add('# Zero-area or collapsed triangles: "block" fails the asset, "warn" passes it')
-    add('# with a note (they break Nanite, ray tracing and lightmap baking).')
+    add('# Triangles with no area: "auto" notes a few and fails a mesh where they are over')
+    add('# 1%, "block" fails on the first, "warn" only ever notes them.')
     add(f'degenerate = "{p["degenerate"]}"')
     add("# A .gltf/.obj that points at a missing texture is broken in every engine.")
     add("check_references = true")

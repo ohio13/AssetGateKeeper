@@ -131,7 +131,7 @@ The panel needs no restart and no build step. It reads:
   not as it was modelled;
 * material slots that actually have a material;
 * image sizes from the image texture nodes feeding those materials;
-* zero-area faces (degenerate geometry breaks Nanite and ray tracing).
+* zero-area faces (a few are a warning; more than 1% of the mesh fail).
 
 ### Using it
 

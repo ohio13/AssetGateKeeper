@@ -381,7 +381,7 @@ def _loose_image(folder: Path | None, name: str) -> bytes:
     """The bytes of a texture the FBX names, found beside it, or b""."""
     if folder is None or not name:
         return b""
-    for candidate in (folder / name, folder / name.rsplit("/", 1)[-1]):
+    for candidate in (agk.beside(folder / "x", name), folder / name.rsplit("/", 1)[-1]):
         try:
             if candidate.is_file():
                 return candidate.read_bytes()
@@ -670,7 +670,7 @@ def _texture_edge(fbx: Path, name: str) -> int:
     """sqrt(width x height) of a texture the FBX names, found beside it, or 0."""
     if not name:
         return 0
-    for candidate in (fbx.parent / name, fbx.parent / name.rsplit("/", 1)[-1]):
+    for candidate in (agk.beside(fbx, name), fbx.parent / name.rsplit("/", 1)[-1]):
         try:
             if not candidate.is_file():
                 continue

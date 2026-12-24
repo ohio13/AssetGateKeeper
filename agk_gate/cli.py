@@ -25,14 +25,15 @@ from typing import Optional, Sequence
 from urllib.parse import quote
 
 from agk_gate.common import (
-    engine_module, FileSystemEvent, FileSystemEventHandler, GATE_HOME, IDENTITY_MODES, Image,
+    beside, engine_module, FileSystemEvent, FileSystemEventHandler, GATE_HOME, IDENTITY_MODES, Image,
     is_candidate, LOG, Observer, polypaint_module, REMOTE_RULES_ENV, RULES_CACHE_FILENAME,
-    RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, trimesh, __version__, walk_files,
+    RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, TEXTURE_SUFFIXES, trimesh, __version__, walk_files,
 )
 from agk_gate.compare import compare, file_at_revision, comparison_text
 from agk_gate.engine_settings import sidecar_paths
+from agk_gate.materials import used_by_gltf
 from agk_gate.config import (
-    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS,
+    AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS, Finding,
     HEALABLE_NOTES, load_rules, MemoryTotal, preset_summary, PRESETS, resolve_budget,
     resolve_exceptions, resolve_totals, run_init, TAG_MODES, targets_for, Verdict,
 )
@@ -195,6 +196,8 @@ def describe_budget(budget: Budget) -> str:
     naming = _said(budget, "naming", budget.enforce_texture_naming)
     pbr = _said(budget, "base_colour", budget.pbr_check)
     degenerate = {"fail": "blocked", "warn": "warned", "off": "allowed"}[budget.severity_of("degenerate")]
+    if degenerate == "blocked" and budget.degenerate_mode != "block":
+        degenerate = "over-1%"
     refs = {"fail": "checked", "warn": "noted", "off": "ignored"}[
         budget.severity_of("references") if budget.check_references else "off"]
     return (
@@ -247,7 +250,7 @@ def describe_budget(budget: Budget) -> str:
 # --- #
 
 CACHE_FILENAME = ".agk-cache.json"
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2
 CACHE_DIR_ENV = "AGK_CACHE_DIR"
 
 
@@ -319,9 +322,8 @@ def dependency_paths(path: Path) -> list[Path]:
         found: list[Path] = settings
         for _written, candidates in references:
             for candidate in candidates:
-                normalised = candidate.replace("\\", "/")
-                found.append(path.parent / normalised)
-                found.append(path.parent / normalised.rsplit("/", 1)[-1])
+                found.append(beside(path, candidate))
+                found.append(path.parent / candidate.replace("\\", "/").rsplit("/", 1)[-1])
         return found
     return settings + [target for _written, target in resolve_references(path)]
 
@@ -329,13 +331,24 @@ def dependency_paths(path: Path) -> list[Path]:
 def _verdict_to_json(verdict: Verdict, root: Path) -> dict:
     return {"problems": list(verdict.problems), "metric": verdict.metric,
             "stats": [list(item) for item in verdict.stats],
-            "warnings": list(verdict.warnings)}
+            "warnings": list(verdict.warnings),
+            "rules": [_rules_of(verdict.problems), _rules_of(verdict.warnings)]}
+
+
+def _rules_of(findings) -> list[str]:
+    return [getattr(item, "rule", "") for item in findings]
+
+
+def _with_rules(texts, rules) -> tuple:
+    return tuple(Finding.of(rule, text) if rule else text for text, rule in zip(texts, rules))
 
 
 def _verdict_from_json(path: Path, data: dict) -> Verdict:
-    return Verdict(path, tuple(data.get("problems", ())), data.get("metric", ""),
+    problems, warnings = data.get("problems", ()), data.get("warnings", ())
+    failed, noted = data.get("rules") or ([""] * len(problems), [""] * len(warnings))
+    return Verdict(path, _with_rules(problems, failed), data.get("metric", ""),
                    tuple(tuple(item) for item in data.get("stats", ())), (),
-                   tuple(data.get("warnings", ())))
+                   _with_rules(warnings, noted))
 
 
 def rules_fingerprint(gatekeeper: "Gatekeeper") -> str:
@@ -448,6 +461,11 @@ class VerdictCache:
                 return None
             entry["state"] = state          # touched, not changed
             self.dirty = True
+        # A texture a glTF uses is judged with that model: one that has come or gone
+        # beside it changes what its own check says.
+        if path.suffix.lower() in TEXTURE_SUFFIXES and entry.get("gltf", False) != used_by_gltf(path):
+            self.misses += 1
+            return None
         for name, recorded in (entry.get("deps") or {}).items():
             if _file_state(Path(name) if os.path.isabs(name) else self.root / name) != recorded:
                 self.misses += 1
@@ -474,6 +492,8 @@ class VerdictCache:
             return
         self.entries[key] = {"state": state, "sha256": sha, "deps": deps,
                              "verdict": _verdict_to_json(verdict, self.root)}
+        if path.suffix.lower() in TEXTURE_SUFFIXES and used_by_gltf(path):
+            self.entries[key]["gltf"] = True
         if _noted_fixable(verdict):
             self.entries[key]["fixable"] = True
         self.dirty = True
@@ -505,6 +525,22 @@ _POOL_GATEKEEPER: Optional["Gatekeeper"] = None
 def _pool_start(gatekeeper: "Gatekeeper") -> None:
     global _POOL_GATEKEEPER
     _POOL_GATEKEEPER = gatekeeper
+    _stop_with_parent()
+
+
+def _stop_with_parent() -> None:
+    """A run that is killed (a closed console, a CI timeout) cannot tell its
+    workers; each one watches for it, or they would wait for work for ever."""
+    from multiprocessing import parent_process
+    parent = parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        os._exit(1)
+
+    threading.Thread(target=watch, name="agk-parent", daemon=True).start()
 
 
 def _pool_check(path: Path) -> Verdict:
@@ -665,9 +701,16 @@ def run_bake_polypaint(source: Path, budget: "Budget", args: argparse.Namespace)
     return 1 if failed else 0
 
 
-def resolve_jobs(requested: Optional[int]) -> int:
+#: From this many files on, a folder is checked in several processes without being
+#: asked: below it, starting them costs more than they save.
+JOBS_FROM = 60
+#: Not one per processor on a big machine: an artist is using it too.
+JOBS_UP_TO = 8
+
+
+def resolve_jobs(requested: Optional[int], files: int = 0) -> int:
     if requested is None:
-        return 1
+        return max(1, min(JOBS_UP_TO, (os.cpu_count() or 1))) if files >= JOBS_FROM else 1
     if requested == 0:
         return max(1, os.cpu_count() or 1)
     return requested
@@ -715,7 +758,7 @@ def available_memory() -> Optional[int]:
 
 
 def memory_safe_jobs(jobs: int, paths: Sequence[Path],
-                     free: Optional[int] = None) -> int:
+                     free: Optional[int] = None, quiet: bool = False) -> int:
     """Lower ``jobs`` so N workers on the largest files fit in free memory.
 
     --jobs 0 on a 16-core PC used to start 16 workers whatever the files were;
@@ -736,7 +779,7 @@ def memory_safe_jobs(jobs: int, paths: Sequence[Path],
     largest = sorted(sizes, reverse=True)[:jobs]
     need_each = MEMORY_PER_WORKER + MEMORY_PER_FILE_BYTE * (max(largest) if largest else 0)
     allowed = max(1, int(free * 0.7) // need_each)
-    if allowed < jobs:
+    if allowed < jobs and not quiet:
         LOG.warning("checking %d files at a time, not %d: the largest is %.0f MB and needs "
                     "about %.0f MB each, with %.0f MB free", allowed, jobs,
                     (max(largest) if largest else 0) / 1048576, need_each / 1048576,
@@ -777,7 +820,7 @@ def run_once(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
              recursive: bool, exclude: Sequence[str] = (),
              follow_symlinks: bool = False, allow_empty: bool = False,
              totals: Sequence["MemoryTotal"] = (), cache: Optional[VerdictCache] = None,
-             jobs: int = 1, include: Sequence[str] = ()) -> int:
+             jobs: Optional[int] = 1, include: Sequence[str] = ()) -> int:
     unreadable: list[str] = []
     scope = Scope(root, include, exclude)
     walked = walk_files(root, recursive=recursive, follow_symlinks=follow_symlinks,
@@ -822,8 +865,9 @@ def run_once(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
     pending = [path for path, cached in ready if cached is None]
     futures: dict[Path, object] = {}
     pool = None
+    asked, jobs = jobs, resolve_jobs(jobs, len(pending))
     if jobs > 1 and len(pending) > 1:
-        jobs = memory_safe_jobs(min(jobs, len(pending)), pending)
+        jobs = memory_safe_jobs(min(jobs, len(pending)), pending, quiet=asked is None)
     if jobs > 1 and len(pending) > 1:
         try:
             from concurrent.futures import ProcessPoolExecutor
@@ -1639,7 +1683,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --once: check every file and leave the cache alone")
     parser.add_argument("--jobs", type=_non_negative_int, default=None, metavar="N",
                         help="with --once: check N files at a time in separate processes "
-                             "(0 = one per CPU; default 1; healing always runs one at a time)")
+                             f"(0 = one per CPU; default: up to {JOBS_UP_TO} for {JOBS_FROM} files or "
+                             "more; healing always runs one at a time)")
     parser.add_argument("--follow-symlinks", action="store_true",
                         help="descend into symlinked/junctioned folders. Off by default: "
                              "a link re-counts the same tree and a self-link never ends. "
@@ -2093,10 +2138,11 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
         return 0 if verdict.passed else 1
 
     if args.once:
-        jobs = resolve_jobs(args.jobs)
-        if jobs > 1 and healer is not None:
-            LOG.warning("--jobs %d ignored: healing rewrites files, so it runs one file at "
-                        "a time", jobs)
+        jobs = args.jobs
+        if healer is not None:
+            if resolve_jobs(jobs) > 1:
+                LOG.warning("--jobs %d ignored: healing rewrites files, so it runs one file at "
+                            "a time", resolve_jobs(jobs))
             jobs = 1
         cache = None
         if not args.no_cache:

@@ -45,8 +45,9 @@ max_uv_channels = 4
 # Optional: mesh names must start with one of these (case-insensitive). The
 # DCC panels apply the same rule to object names. Empty = off.
 # name_prefixes = ["SM_", "SK_"]
-# Flat or collapsed triangles make Nanite and ray tracing compute garbage.
-allow_degenerate = false
+# Triangles with no area: a few are a note, more than 1% of a mesh fail.
+# "block" fails on the first; "warn" only notes them; "allow" skips the check.
+degenerate = "auto"
 # A triangle is degenerate when its area is at most this fraction of its
 # longest edge squared (flat), or its corners are the same point. Shape, not
 # size: a well-made 0.1 mm triangle on a real-scale prop is fine.

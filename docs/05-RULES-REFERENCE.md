@@ -46,8 +46,8 @@ Two consequences worth knowing before you debug anything:
 | `check_references` | bool | true | fail on missing `.bin`, `.mtl`, texture paths |
 | `allow_outside_references` | bool | false | fail on a reference that resolves outside the watch folder; true downgrades it to a warning (shared texture library) |
 | `max_bone_influences` | int | 4 | skin weights per vertex; 4 is the mobile limit |
-| `allow_degenerate` | bool | false | flat or collapsed faces: Nanite and RT compute garbage from them |
-| `degenerate` | string | "block" | what a flat or collapsed triangle does: `"block"` fails the asset, `"warn"` passes it with a note, `"allow"` skips the check. Unreal removes such triangles on import, so `"warn"` suits teams that would rather not be blocked by them |
+| `allow_degenerate` | bool | false | true skips the check for flat or collapsed triangles |
+| `degenerate` | string | "auto" | what flat or collapsed triangles do: `"auto"` notes a few and fails a mesh where they are more than 1% of it, `"block"` fails on the first, `"warn"` only ever notes them, `"allow"` skips the check. Unreal removes such triangles on import, so a handful changes nothing you can see; many leave cracks |
 | `degenerate_ratio` | float | 1e-06 | a triangle is flat when its area is at most this x its longest edge squared; judged by shape, so real-scale small props are not flagged |
 | `name_prefixes` | list | [] | optional: mesh names must start with one of these, e.g. `["SM_", "SK_"]` (case-insensitive). The gate checks the file name; Maya, 3ds Max, Blender and Unreal check object names with the same rule |
 | `degenerate_epsilon` | float | 0.0 | optional extra: also flag any triangle at or below this area (world units squared); 0 = off |
@@ -149,7 +149,7 @@ flipped_faces = "fail"
 | `animation` | warn | a clip in which nothing moves, an empty take beside the real one, two clips of one name, keys that are not numbers, a clip named a loop that does not close |
 | `animation_limits` | fail | the limits of the `[animation]` table |
 | `rig` | warn | two bones of one name, or a bone scaled to nothing |
-| `degenerate` | fail | triangles with no area (`[mesh] degenerate` says the same) |
+| `degenerate` | fail | triangles with no area, over 1% of the mesh; fewer are a note (`[mesh] degenerate = "block"` fails on the first) |
 | `normal_maps` `packed_masks` `animated_images` | warn | what a texture's pixels say (`normal_check` and `mask_check` say the same) |
 | `texture_slots` | warn | an image whose name says one kind of map in a slot of the material that needs another (`Rock_Normal` as base colour) |
 | `transparency` | warn | a glTF material set to blend though nothing in it is see-through: it is sorted and overdrawn for nothing |

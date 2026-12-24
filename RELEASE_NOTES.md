@@ -21,6 +21,8 @@ Workstation data from alpha 1 are kept and upgraded on the first start.
   base_colour = "fail"
   ```
 
+* **A few triangles with no area are a note.** More than 1% of a mesh still fails;
+  `[mesh] degenerate = "block"` fails on the first, as alpha 1 did.
 * **An FBX that places one mesh several times counts every copy**, as a glTF always did.
   Triangle counts of such files go up.
 * **`pbr_floor` and `pbr_ceiling` are linear light** (0.013 and 0.87, which is sRGB 30 to
@@ -30,8 +32,16 @@ Workstation data from alpha 1 are kept and upgraded on the first start.
 * **A glTF's `UCX_` / `UBX_` collision meshes** no longer count as part of the model.
 * **Copying the gate by hand** now means `asset_gatekeeper.py` *and* the `agk_gate/` folder.
 
+## Security
+
+* **A model can no longer make the gate look for a file on another computer.** A texture
+  path such as `\\server\share\wood.png` was followed on the model's say-so; on Windows
+  that signs in to the server it names. Update if you check models you did not make.
+
 ## New in the gate
 
+* **Big folders use several processors.** With two, 1,960 files take 46 seconds with every
+  new check on; alpha 1 took 52. A long run ends with what it found most.
 * **Mesh health:** corrupt positions and vertices no bone moves fail; flipped or doubled
   faces, inside-out meshes, bad normals, missing UVs and stray vertices get a note.
 * **Fail, note or off for every rule**, for the project or one folder: `[severity]`.
@@ -87,6 +97,31 @@ The full development notes for each change, with what was measured, are in
 [RELEASE_NOTES.md](https://github.com/ohio13/AssetGateKeeper/blob/main/RELEASE_NOTES.md).
 
 # v0.1.0-alpha.2 in detail (development notes, newest first)
+
+* **What checking 2,000 real files with default settings found (23 Dec).**
+  * *Faster.* Each image is decoded once and its answer kept for the
+    models that use it; a glTF is read by the gate's own reader instead of loading its
+    whole scene; a folder of 60 files or more uses up to 8 processors, as many as fit in
+    free memory (`--jobs 1` for one at a time). 1,960 files: 128 s with this morning's
+    new checks, now 89 s one at a time and 46 s on two processors, with the same verdicts
+    (alpha 1, which had far fewer checks: 52 s). A run that is killed no longer leaves workers.
+  * *A long run ends with what it found most,* in words: which kinds of failure, which
+    kinds of note, and how many assets each. `--json` names the rule behind every problem
+    and warning (`problem_rules`, `warning_rules`) and counts them in its summary.
+  * **Changed:** *a few triangles with no area are a note.* One in 262,267 used to fail a
+    model that engines import without trouble. More than 1% of a mesh still fails.
+    `[mesh] degenerate = "block"` fails on the first, as before.
+  * *Fixed:* an OBJ whose name has a space in it ("my rock.obj", as Blender writes it)
+    failed with two files missing that were there; compressed (quantised) glTF was called
+    70 km wide with UVs 4,095 tiles away, and its texel density was thousands of times too
+    high; a glTF whose `.bin` is in a neighbouring folder could not be read; a texture
+    tiled by its material counted as if it were not; KTX2 textures were left out of texel
+    density; a packed `_ORM` was called black in a channel no material reads; black velvet
+    and clear glass were called impossible.
+  * *Safer:* a texture on another computer (`\\server\share\wood.png`) named inside a model
+    is not opened unless the model is on that computer too. On Windows, just looking for
+    such a file signs in to that server, so a downloaded model could collect a login. The
+    gate says so instead.
 
 * **What changed since the last version (23 Dec).** Open a new version in the Art
   Workstation and it says what the artist did: which part changed shape, by how much

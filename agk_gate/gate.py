@@ -19,8 +19,8 @@ from agk_gate.materials import (
 )
 from agk_gate.mesh_health import health_findings
 from agk_gate.common import (
-    engine_module, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, MESH_SUFFIXES,
-    TEXTURE_SUFFIXES, walk_files,
+    beside, engine_module, GLTF_SUFFIXES, HEADER_ONLY_TEXTURES, Image, LOG, MESH_SUFFIXES,
+    mtl_file_name, mtl_libraries, network_host, TEXTURE_SUFFIXES, walk_files,
 )
 from agk_gate.config import (
     AssetError, Budget, BudgetException, DEFAULT_TAG_SIMILARITY, EXCEPTION_WARN_DAYS, Finding,
@@ -34,7 +34,7 @@ from agk_gate.readers import (
     gltf_undecodable_compression, gltf_uses_draco, HULL_CONCAVITY_TOLERANCE, hull_shape,
     is_power_of_two, lightmap_facts, lod_chains_by_name, max_bone_influences, measure_texture,
     mesh_facts, mesh_name_problem, mesh_size, _metres, _name_list, obj_colour_source, _ordinal, _percent,
-    _primitive_triangles, read_accessor, read_fbx, read_gltf_document, skeleton_facts,
+    _primitive_triangles, read_accessor, read_fbx, gltf_document, skeleton_facts,
     size_problem, texture_name_problem, usd_summary,
 )
 from agk_gate.usd import USD_SUFFIXES
@@ -61,7 +61,8 @@ TEXTURE_DISK_SUFFIXES = (".png", ".jpg", ".jpeg", ".jfif", ".jpe", ".tga", ".tif
 
 # Material lines in an .mtl that point at a file (map_Kd foo.png, bump foo.png ...)
 _MTL_MAP_KEYS = ("map_kd", "map_ka", "map_ks", "map_bump", "bump", "map_ns", "map_d",
-                 "map_pr", "norm", "refl")
+                 "map_pr", "map_pm", "map_ps", "map_ke", "norm", "refl", "map_refl", "disp",
+                 "map_disp", "decal")
 
 
 def _is_external_uri(uri: object) -> bool:
@@ -69,7 +70,7 @@ def _is_external_uri(uri: object) -> bool:
     if not isinstance(uri, str) or not uri.strip():
         return False
     lowered = uri.lower()
-    return not lowered.startswith(("data:", "http://", "https://", "blob:", "//"))
+    return not lowered.startswith(("data:", "http://", "https://", "blob:"))
 
 
 def _gltf_external_uris(document: dict) -> list[str]:
@@ -91,12 +92,12 @@ def _mtl_texture_uris(mtl_path: Path) -> list[str]:
     except OSError:
         return uris
     for line in text.splitlines():
-        parts = line.strip().split()
-        if len(parts) < 2:
-            continue
-        if parts[0].lower() in _MTL_MAP_KEYS:
-            # `map_Kd -s 1 1 1 foo.png`: the filename is the last token.
-            uris.append(parts[-1].strip('"'))
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() in _MTL_MAP_KEYS:
+            # `map_Kd -s 1 1 1 old wood.png`: options, then a name that may hold spaces.
+            name = mtl_file_name(parts[1])
+            if name:
+                uris.append(name)
     return uris
 
 
@@ -115,7 +116,7 @@ def collect_references(path: Path) -> list[str]:
             return []
     if suffix in (".gltf", ".glb"):
         try:
-            return _gltf_external_uris(read_gltf_document(path))
+            return _gltf_external_uris(gltf_document(path))
         except Exception as exc:
             LOG.debug("cannot read references from %s: %s", path.name, exc)
             return []
@@ -130,10 +131,9 @@ def collect_references(path: Path) -> list[str]:
     for line in text.splitlines():
         if not line.lower().startswith("mtllib "):
             continue
-        for name in line.split()[1:]:
-            name = name.strip('"')
+        for name in mtl_libraries(path.parent, line.strip()[7:]):
             references.append(name)
-            material_path = (path.parent / name)
+            material_path = beside(path, name)
             if material_path.is_file():
                 references.extend(_mtl_texture_uris(material_path))
     return references
@@ -141,14 +141,13 @@ def collect_references(path: Path) -> list[str]:
 
 def resolve_references(path: Path) -> list[tuple[str, Path]]:
     """[(as written, resolved absolute path)] for every external reference."""
-    base = path.parent
     if path.suffix.lower() in USD_SUFFIXES:
         try:
             summary = usd_summary(path)
         except AssetError:
             return []
         return ([(written, Path(target)) for written, target in summary.resolved]
-                + [(written, base / written.replace("\\", "/")) for written in summary.unresolved])
+                + [(written, beside(path, written)) for written in summary.unresolved])
     if path.suffix.lower() in FBX_SUFFIXES:
         try:
             summary = read_fbx(path)
@@ -159,8 +158,7 @@ def resolve_references(path: Path) -> list[tuple[str, Path]]:
     resolved = []
     for written in collect_references(path):
         # Normalise Windows-style separators coming out of a DCC.
-        normalised = written.replace("\\", "/")
-        resolved.append((written, (base / normalised)))
+        resolved.append((written, beside(path, written)))
     return resolved
 
 
@@ -183,7 +181,7 @@ def _nanite_problems(path: Path) -> list[str]:
     if clear:
         found.append(f"Nanite does not draw see-through materials ({_name_list(clear)}): put the glass in a "
                      "mesh of its own without Nanite")
-    document = read_gltf_document(path)
+    document = gltf_document(path)
     if any(primitive.get("targets") for mesh in document.get("meshes") or []
            for primitive in mesh.get("primitives") or []):
         found.append("Nanite does not draw morph targets: they are dropped, or this mesh must do without "
@@ -351,7 +349,7 @@ def transform_audit(path: Path, budget: Budget) -> list[str]:
 
     if suffix in (".gltf", ".glb"):
         try:
-            document = read_gltf_document(path)
+            document = gltf_document(path)
         except Exception:
             return problems
 
@@ -588,7 +586,7 @@ def asset_structure(path: Path) -> Optional[dict]:
                 "collision_shapes": summary.collision_shapes, "skinned": summary.skinned}
     if suffix in GLTF_SUFFIXES:
         try:
-            return gltf_structure(path, read_gltf_document(path))
+            return gltf_structure(path, gltf_document(path))
         except AssetError:
             raise
         except (ValueError, TypeError, KeyError, AttributeError, IndexError, OSError) as exc:
@@ -1161,7 +1159,7 @@ class Gatekeeper:
             # bakes them into the mesh - and the unique count is kept for the
             # dashboard and --json.
             try:
-                unique = gltf_triangle_counts(read_gltf_document(path))[0]
+                unique = gltf_triangle_counts(gltf_document(path))[0]
             except Exception:
                 unique = triangles
             if unique != triangles:
@@ -1273,10 +1271,9 @@ class Gatekeeper:
                 problems.append(str(exc))
             else:
                 stats.append(("degenerate_triangles", degenerate))
-                if degenerate:
-                    problems.append(Finding.of(
-                        "degenerate", f"{degenerate:,} degenerate triangles (flat or zero-area) - Nanite "
-                                      "and ray tracing compute garbage from these"))
+                level, text = self.budget.degenerate_finding(degenerate, dict(stats).get("unique_triangles", triangles))
+                if text:
+                    (problems if level == "fail" else warnings).append(Finding.of("degenerate", text))
 
         # Is the mesh sound (23 Dec 2026)? Inside every budget and still broken:
         # NaN vertices, inside-out faces, no UVs, skin no bone moves.
@@ -1439,6 +1436,9 @@ class Gatekeeper:
             for written, _target in broken:
                 problems.append(Finding.of(
                     "references",
+                    f"reference '{written}' is on another computer ({network_host(written)}); it was not "
+                    "opened: use a path relative to the model"
+                    if network_host(written) and network_host(written) != network_host(path.parent) else
                     f"missing reference '{written}' (broken link: the engine cannot load it)"))
             if broken:
                 stats.append(("broken_references", len(broken)))
@@ -1548,6 +1548,12 @@ class Gatekeeper:
 
     def _check_texture(self, path: Path) -> Verdict:
         try:
+            return self._judge_texture(path)
+        finally:
+            texture_checks.forget_decoded()
+
+    def _judge_texture(self, path: Path) -> Verdict:
+        try:
             width, height = measure_texture(path)
         except AssetError as exc:
             return Verdict(path, (str(exc),))
@@ -1591,7 +1597,8 @@ class Gatekeeper:
         # PBR sanitisation applies to albedo/diffuse only: a normal map is
         # allowed to be flat violet-blue, and a roughness map is allowed to be
         # pure white, because neither is a reflectance colour.
-        if self.budget.pbr_check and self._is_pbr(path):
+        in_gltf = used_by_gltf(path)       # then its materials judge the pixels, with the model
+        if self.budget.pbr_check and self._is_pbr(path) and not in_gltf:
             violation = pbr_violation(path, self.budget)
             if violation:
                 problems.append(Finding.of("base_colour", violation))
@@ -1604,7 +1611,7 @@ class Gatekeeper:
             problems.extend(Finding.of("import_settings", text) for text
                             in engine_settings.texture_findings(path, width, height))
             # What the pixels say (17 Nov 2026): normal maps and packed masks.
-            problems.extend(self._pixel_findings(path))
+            problems.extend(self._pixel_findings(path, in_gltf))
 
         failed, noted = self.budget.sort_findings(problems, warnings)
         return Verdict(path, failed,
@@ -1612,17 +1619,17 @@ class Gatekeeper:
                        (("width", width), ("height", height), ("memory_kb", memory // 1024)),
                        warnings=noted)
 
-    def _pixel_findings(self, path: Path) -> list:
+    def _pixel_findings(self, path: Path, in_gltf: bool = False) -> list:
         budget, found = self.budget, []
         is_normal, _ = texture_checks.normal_name_convention(path)
         if is_normal and budget.severity_of("normal_maps") != "off":
             found.extend(Finding.of("normal_maps", text) for text in texture_checks.normal_findings(
                 # A glTF's own rule, not the engine's, says which way its green
                 # points; the model's check judges that (materials.py).
-                path, "" if used_by_gltf(path) else self._green_wanted(path)))
+                path, "" if in_gltf else self._green_wanted(path)))
         if budget.severity_of("packed_masks") != "off":
             layout = texture_checks.packed_layout(path)
-            if layout:
+            if layout and not in_gltf:
                 found.extend(Finding.of("packed_masks", text)
                              for text in texture_checks.mask_findings(path, layout))
             note = texture_checks.engine_map_note(path, budget)

@@ -430,7 +430,7 @@ expect("a summary comes before writing", any(line.startswith("Summary") for line
 _doc, talk_budget = load(talk / "rules.toml")
 expect("the typed answers are what was written",
        [c[0] for c in talk_budget.naming_conventions][:2] == ["unreal", "unity"]
-       and talk_budget.max_triangles == 20_000 and talk_budget.degenerate_mode == "block"
+       and talk_budget.max_triangles == 20_000 and talk_budget.degenerate_mode == "auto"
        and not talk_budget.pbr_check)
 written = (talk / "rules.toml").read_text(encoding="utf-8")
 

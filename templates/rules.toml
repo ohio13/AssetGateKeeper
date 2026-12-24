@@ -32,8 +32,9 @@ check_references = true
 # Skin weights per vertex. 4 is the mobile / web GPU limit.
 max_bone_influences = 4
 
-# Zero-area triangles make Nanite and ray tracing compute garbage.
-allow_degenerate = false
+# Triangles with no area: a few are a note, more than 1% of a mesh fail.
+# "block" fails on the first; "warn" only notes them; "allow" skips the check.
+degenerate = "auto"
 
 # Review prompts, not failures: an offset pivot is often authored on purpose.
 audit_transforms = false
