@@ -1379,7 +1379,9 @@ function rebuiltParts(made) {
   if (!made) return "";
   if (made.face) parts.push("face");
   if (made.eyes) parts.push(made.eyes > 1 ? "eyeballs" : "1 eyeball");
+  if (made.ears) parts.push(made.ears > 1 ? "ears" : "1 ear");
   if (made.fingers) parts.push(`${made.fingers} finger${made.fingers > 1 ? "s" : ""}`);
+  if (made.joints) parts.push(`${made.joints} joint${made.joints > 1 ? "s" : ""}`);
   if (!parts.length) return "";
   const last = parts.pop();
   return `, ${parts.length ? `${parts.join(", ")} and ` : ""}${last} rebuilt`;
