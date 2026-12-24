@@ -761,6 +761,7 @@ try:
                                                      "colours": 16, "face_texture": True,
                                                      "head_share": 0.0, "face_layout": "single",
                                                      "body_textures": 1, "painted_parts": True,
+                                                     "rebuild": True,
                                                      "face_texture_note": ""}
                and settings["triangles"] == 400 and settings["texture"] == 32,
                str(settings))

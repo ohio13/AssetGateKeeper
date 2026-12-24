@@ -77,6 +77,8 @@ def reference_gltf(path: Path) -> int | None:
         return None
     if not isinstance(document, dict) or not isinstance(document.get("meshes", []), list):
         return None
+    if not isinstance(document.get("scene", 0), int) or not isinstance(document.get("scenes", []), list):
+        return None                     # scenes by name: glTF 1.0, or a file made to be wrong
     accessors = document.get("accessors", [])
 
     def triangles(primitive: dict) -> int:

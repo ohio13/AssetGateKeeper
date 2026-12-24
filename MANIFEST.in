@@ -13,7 +13,7 @@ include *.bat
 recursive-include server/static *
 recursive-include tests *.py
 recursive-include agk_gate *.py
-recursive-include engine *.py
+recursive-include engine *.py *.npz
 recursive-include tools *.py
 recursive-include enterprise *.py
 recursive-include agk_vendor *.py LICENSE py.typed

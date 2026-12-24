@@ -285,6 +285,8 @@
           <option value="0.65">Head: 65% of tris</option>
           <option value="0.8">Head: 80% of tris</option>
         </select>
+        <label class="check" title="Characters only. Builds the face (loops round the eyes and mouth, both halves matching), each finger (even rings) and bare feet afresh over the model, instead of leaving them to the reducer. Parts it does not find - a helmet, mittens, a robot's hands - are reduced as before. Needs an upright model, 1,500 to 60,000 triangles, and Head: even.">
+          <input type="checkbox" id="bake-rebuild" checked> Rebuild face, hands and feet</label>
       </div>
       <div class="row" id="bake-pak-row" hidden>
         <select id="bake-face-layout" title="How the face's own textures are laid out. Mirrored: half the face, drawn mirrored for the other half - twice the texels across (a face with hair across one side is not mirrored). Eye strip: the eyes and brows get a texture of their own. Each extra texture is another material.">

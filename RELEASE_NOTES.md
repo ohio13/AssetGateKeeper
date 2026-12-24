@@ -1,3 +1,23 @@
+# Unreleased (on `main`)
+
+* **The bake builds faces, hands and feet afresh.** Until now one reducer did the
+  whole model: at 3,000 triangles fingers were lopsided spikes, toes took triangles
+  nobody sees and the two halves of a face did not match. Now a character's face gets
+  loops round the eyes and mouth and two halves that match, each finger even rings
+  and a rounded tip, and a bare foot one clean form round the toes; the rest is
+  reduced to meet them, with no gap. The face is found from the shape alone, painted
+  or not. On by default (**Rebuild face, hands and feet** in the Workstation,
+  `--bake-no-rebuild` to turn it off), for upright characters from 1,500 to 60,000
+  triangles; helmets, masks, mittens and robots' hands are reduced as before.
+  Such a bake takes about 4 seconds longer at 3,000 triangles, 20 at 30,000.
+* **All bakes keep the shape better.** The reducer was run in one fast pass; it now
+  goes gently, in steps. A person at 3,000 triangles is on average 1.4 mm from the
+  sculpt instead of 2.7 (at 1.8 m tall), in the same time.
+* **Voxel remeshes and scans reduce to the number asked for.** Meshes with many
+  splinter triangles stuck far above it (39,798 for 3,000) and lost their fingers.
+* **A sculpt that is inside out is turned the right way** before the bake; the result
+  used to be invisible in an engine.
+
 # v0.1.0-alpha.2 (24 Dec 2026)
 
 The second alpha. The gate now looks inside the mesh, the materials, the rig and the

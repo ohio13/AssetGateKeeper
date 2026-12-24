@@ -2,6 +2,7 @@
 """Upgrade the last published release to this checkout, with real data in it.
 
     python tests/upgrade.py                    from the newest release on PyPI
+                                               older than this checkout
     python tests/upgrade.py --from 0.1.0a1     from this one
     python tests/upgrade.py --keep DIR         leave the environment there
 
@@ -25,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -95,6 +97,11 @@ def make_project(folder: Path) -> None:
     (folder / "bad name.png").write_bytes(png(64, 64))
     (folder / "T_Huge_BaseColor.png").write_bytes(png(8192, 64))
     (folder / "SM_Broken.obj").write_bytes(b"v 0 0 zero\nf 1 2 3\n")
+
+
+def checkout_version() -> str:
+    text = (ROOT / "agk_gate" / "__init__.py").read_text(encoding="utf-8")
+    return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 
 # --- the environment ----------------------------------------------------------
@@ -197,7 +204,10 @@ def main() -> int:
     project, ruled = base / "project", base / "ruled"
     try:
         print("1. the published release")
-        env.pip("asset-gatekeeper[full]" + (f"=={options.old}" if options.old else ""))
+        # Between a release and the next version number the checkout is as new as
+        # what is published: "0.1.0a2 -> 0.1.0a2" is no upgrade (24 Dec 2026).
+        env.pip("asset-gatekeeper[full]"
+                + (f"=={options.old}" if options.old else f"<{checkout_version()}"))
         old_version = env.version()
         print(f"  (from {old_version})")
         make_project(project)

@@ -12,6 +12,12 @@ Everything else installed with it (trimesh, Pillow, numpy, DracoPy,
 charset-normalizer, watchdog, fast-simplification, xatlas, scipy) comes from
 PyPI under its own licence and is not copied into this repository.
 
+`engine/face_finder.npz` is a table of numbers made by
+`tools/train_face_finder.py` from faces generated with the
+[MakeHuman](https://github.com/makehumancommunity/makehuman) project's base mesh
+and shape targets, which its authors released to the public domain (CC0). None of
+MakeHuman's files or code is in this repository.
+
 The test models and textures in `tests/fixtures/` and the screenshots in
 `docs/images/` were made for this project. Models from public collections that
 some tests use are downloaded at test time, not stored here.

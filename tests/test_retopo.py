@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Rebuilding faces, hands and feet (engine/retopo.py), on a person modelled
+here (tests/modelled_figure.py): nothing is downloaded and nobody's work is used."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "engine"), str(ROOT / "tests")]
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+failures: list[str] = []
+
+
+def expect(label: str, condition: bool, detail: object = "") -> None:
+    print(("  ok   " if condition else "  FAIL ") + label
+          + (f"  [{str(detail)[:400]}]" if not condition and detail != "" else ""), flush=True)
+    if not condition:
+        failures.append(label)
+
+
+def finish() -> None:
+    print("FAILURES:", failures if failures else "none")
+    raise SystemExit(1 if failures else 0)
+
+
+try:
+    import fast_simplification as simplify
+    import numpy as np
+    import xatlas  # noqa: F401 - the bake needs it
+    from scipy.spatial import cKDTree
+except Exception as exc:                # missing, or broken on this Python (3.9)
+    print(f"  skip rebuilding: the bake libraries are not here ({exc.__class__.__name__}: {exc})")
+    finish()
+
+import modelled_figure  # noqa: E402
+import polypaint  # noqa: E402
+import retopo  # noqa: E402
+
+WORK = Path(tempfile.mkdtemp(prefix="agk_retopo_"))
+
+
+def uses(faces):
+    """(edges of one triangle, edges of three or more)"""
+    pairs = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    count = np.unique(pairs, axis=0, return_counts=True)[1]
+    return int((count == 1).sum()), int((count > 2).sum())
+
+
+def volume(points, faces):
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
+
+
+def spread(points, faces, count, seed=0):
+    """Points spread evenly over a surface."""
+    chance = np.random.RandomState(seed)
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    pick = chance.choice(len(faces), count, p=area / area.sum())
+    u, v = np.sqrt(chance.rand(count))[:, None], chance.rand(count)[:, None]
+    return a[pick] * (1 - u) + b[pick] * u * (1 - v) + c[pick] * u * v
+
+
+def off(source, low):
+    """How far the source's surface is from the low mesh, in millimetres: (mean, worst 1%)"""
+    far = cKDTree(spread(*low, 300000)).query(spread(*source, 40000, 1))[0] * 1000
+    return float(far.mean()), float(np.percentile(far, 99))
+
+
+def parts_of(points, faces, triangles):
+    return retopo.Parts(simplify, polypaint._reduce, polypaint._reduce_weighted,
+                        polypaint._complexity, points, faces, triangles)
+
+
+try:
+    print("the face's layout")
+    for _, kind, splits in retopo.FACES:
+        layout = retopo._layout(kind, splits)
+        points, faces = layout["points"], layout["faces"]
+        area = retopo._double_area(*(points[faces[:, k]] for k in range(3)))
+        edges = {tuple(e) for e in retopo._edges(faces).tolist()}
+        loops = [layout["rim"], *layout["lids"], *layout["sockets"]]
+        ring = all(tuple(sorted((int(a), int(b)))) in edges
+                   for loop in loops for a, b in zip(loop, np.roll(loop, -1)))
+        mirrored = cKDTree(points).query(points * [-1, 1])[0].max()
+        expect(f"{len(faces):,} triangles: none folded over, the loops round the eyes are edges, "
+               "the right half is the left's mirror image",
+               area.min() > 0 and ring and mirrored < 1e-9
+               and uses(faces) == (len(layout["rim"]), 0),
+               (area.min(), ring, mirrored, uses(faces), len(layout["rim"])))
+
+    print("a dense sculpt with splinters")
+    started = time.time()
+    body, triangles = modelled_figure.figure()
+    print(f"  (a person of {len(triangles):,} triangles modelled in {time.time() - started:.0f} s)")
+    expect("the figure is one closed surface", uses(triangles) == (0, 0), uses(triangles))
+    plain = polypaint._reduce(simplify, body, triangles, 3000)
+    mean, worst = off((body, triangles), plain)
+    # In one go at the library's own pace it stopped at 39,798 with its fingers gone.
+    expect("the even reduction reaches 3,000 and keeps the shape (24 Dec 2026)",
+           2900 <= len(plain[1]) <= 3000 and mean < 1.6 and worst < 5,
+           (len(plain[1]), mean, worst))
+
+    print("the person at 3,000 triangles")
+    parts = parts_of(body, triangles, 3000)
+    expect("ten fingers, two feet and the face are found",
+           [len(hand) for hand in parts.hands] == [5, 5] and len(parts.feet) == 2
+           and parts.face is not None,
+           ([len(hand) for hand in parts.hands], len(parts.feet), parts.face))
+    made = parts.reduce(3000)
+    expect("... and all rebuilt", made is not None and made[2]["fingers"] == 10
+           and made[2]["feet"] == 2 and made[2]["face"] > 0, made and made[2] or parts.why)
+    points, faces, what = made
+    expect("the budget holds to the triangle", 2990 <= len(faces) <= 3000, len(faces))
+    expect("the parts meet the rest: no open edge, none of three triangles", uses(faces) == (0, 0),
+           uses(faces))
+    expect("... and every point is used once", len(np.unique(points, axis=0)) == len(points)
+           == len(np.unique(faces)))
+    expect("the fronts are outside, the size is kept",
+           abs(volume(points, faces) / volume(body, triangles) - 1) < 0.03,
+           (volume(points, faces), volume(body, triangles)))
+    expect("the fingertips reach as far as the sculpt's",
+           np.allclose(points[:, 0].min(), body[:, 0].min(), atol=0.004)
+           and np.allclose(points[:, 0].max(), body[:, 0].max(), atol=0.004),
+           (np.ptp(points[:, 0]), np.ptp(body[:, 0])))
+    mean, worst = off((body, triangles), (points, faces))
+    expect("the whole stays close to the sculpt", mean < 2.0 and worst < 9, (mean, worst))
+    face = parts.face
+    eyes = face.centre[1] + 0.45 * face.apart
+    expect("the eyes are found where they were modelled (62 mm apart, 1.69 m up)",
+           abs(face.apart - .062) < .005 and abs(eyes - 1.69) < .008, (face.apart, eyes))
+    mouth = {name: face.target[retopo.FACE_POINTS.index(name), 1] for name in ("lip_up", "mouth", "lip_low")}
+    expect("... and the mouth between the lips, at 1.616 m",
+           mouth["lip_up"] > mouth["mouth"] > mouth["lip_low"] and abs(mouth["mouth"] - 1.6155) < .008, mouth)
+    at = retopo._average_face()[0]
+    expect("the average face has its features in order, brow to chin",
+           [name for name in sorted(at, key=lambda name: -at[name][1]) if name in retopo.FACE_MIDDLE]
+           == ["forehead", "nasion", "nose_tip", "nose_base", "lip_up", "mouth", "lip_low", "chin", "jawtip"])
+    front = points[(np.abs(points[:, 0]) < .045) & (points[:, 1] > 1.6) & (points[:, 1] < 1.74)
+                   & (points[:, 2] > .05)]
+    halves = cKDTree(front).query(front * [-1, 1, 1])[0]
+    expect("the two halves of the face match", float(np.percentile(halves, 90)) < .003,
+           np.percentile(halves, [50, 90, 100]))
+
+    print("other sizes and models")
+    for budget in (1600, 6000, 12000, 25000):
+        again = parts_of(body, triangles, budget).reduce(budget)
+        expect(f"{budget:,} triangles: within budget and closed",
+               again is not None and 0.98 * budget <= len(again[1]) <= budget
+               and uses(again[1]) == (0, 0) and again[2]["fingers"] == 10
+               and (again[2]["feet"] == 2) == (budget <= retopo.FOOT_TOES),
+               again and (len(again[1]), uses(again[1]), again[2]))
+    light = polypaint._reduce(simplify, body, triangles, 9000)
+    again = parts_of(*light, 3000).reduce(3000)
+    expect("a game model of 9,000 triangles is rebuilt too",
+           again is not None and again[2]["fingers"] >= 8 and uses(again[1]) == (0, 0),
+           again and (again[2], uses(again[1])))
+    side = body[:, [2, 1, 0]] * [1, 1, -1]
+    turned = parts_of(side, triangles, 3000)
+    expect("a person looking to the side has a face as well",
+           turned.face is not None and abs(abs(np.degrees(turned.face.yaw)) - 90) < 14,
+           turned.face and np.degrees(turned.face.yaw))
+    for speaking in (False, True):
+        bust = modelled_figure.head(speaking=speaking)
+        parts = parts_of(*bust, 3000)
+        made = parts.reduce(3000)
+        what = "an open mouth keeps its opening" if speaking else "a head by itself, its mouth closed"
+        mouth = retopo._layout(2, 0)["mouth"]
+        plan = retopo._bend(retopo._average_face()[1], parts.face.target,
+                            retopo._layout(2, 0)["points"]) if parts.face else None
+        expect(f"{what}, and the mesh is closed",
+               made is not None and made[2]["face"] > 0 and uses(made[1]) == (0, 0)
+               and (parts.face._parted(plan, mouth) is not None) == speaking,
+               (parts.why, made and (made[2], uses(made[1]))))
+    blank = modelled_figure.figure(cell=.005, face=False)
+    parts = parts_of(*blank, 3000)
+    expect("a blank head is not given a face", parts.face is None, parts.face and parts.face.sure)
+    expect("... its hands are still rebuilt", (parts.reduce(3000) or (0, 0, {}))[2].get("fingers", 0) >= 8,
+           parts.why)
+    grid = np.stack(np.meshgrid(np.arange(60), np.arange(120), indexing="ij"), -1).reshape(-1, 2)
+    a, b = np.pi * grid[:, 0] / 59, 2 * np.pi * grid[:, 1] / 120
+    ball = np.c_[np.sin(a) * np.cos(b), np.cos(a), np.sin(a) * np.sin(b)]
+    rows = np.arange(59 * 120)
+    after = rows - rows % 120 + (rows + 1) % 120
+    ball_faces = np.r_[np.c_[rows, after, rows + 120], np.c_[after, after + 120, rows + 120]]
+    ball, ball_faces = polypaint._weld(ball, ball_faces)[:2]
+    ball_faces = retopo.tidy(ball_faces)
+    parts = parts_of(ball, ball_faces, 2000)
+    expect("a ball has no parts, and says so",
+           not parts and parts.reduce(2000) is None and "no face" in parts.why, parts.why)
+    parts = parts_of(*light, 3000)
+    expect("too small, too large and hardly less are left to the reducer",
+           parts.reduce(1400) is None and "1,500" in parts.why and parts.reduce(5000) is None
+           and "already" in parts.why and parts.reduce(70000) is None, parts.why)
+
+    print("through the bake")
+    points, faces = polypaint._reduce(simplify, body, triangles, 60000)
+    skin = np.where(points[:, 1:2] > 1.5, [[.8, .6, .5]], [[.2, .3, .6]])
+    source = WORK / "SM_Person_HP.obj"
+    with open(source, "w", encoding="utf-8") as out:
+        np.savetxt(out, np.c_[points, skin], fmt="v %.6f %.6f %.6f %.4f %.4f %.4f")
+        np.savetxt(out, faces + 1, fmt="f %d %d %d")
+    result = polypaint.bake(source, WORK / "new", triangles=3000, texture=256)
+    expect("the bake rebuilds by itself and says what",
+           result["rebuilt"].get("fingers") == 10 and "10 fingers" in result["note"]
+           and "the front of both feet" in result["note"] and result["triangles"] <= 3000,
+           (result["rebuilt"], result["note"]))
+    result = polypaint.bake(source, WORK / "old", triangles=3000, texture=256, rebuild=False)
+    expect("... and not when told not to", result["rebuilt"] == {} and "rebuilt" not in result["note"],
+           result["note"])
+    turned = WORK / "SM_Turned_HP.obj"
+    with open(turned, "w", encoding="utf-8") as out:
+        np.savetxt(out, np.c_[points, skin], fmt="v %.6f %.6f %.6f %.4f %.4f %.4f")
+        np.savetxt(out, faces[:, ::-1] + 1, fmt="f %d %d %d")
+    result = polypaint.bake(turned, WORK / "turned", triangles=3000, texture=256)
+    import trimesh
+    mesh = trimesh.load(result["mesh"], force="mesh")
+    expect("a sculpt that is inside out comes out the right way, and is rebuilt as well",
+           "inside out" in result["note"] and result["rebuilt"].get("fingers") == 10
+           and volume(np.asarray(mesh.vertices), np.asarray(mesh.faces)) > 0, result["note"])
+    expect("the setting is on unless switched off",
+           polypaint.resolve_settings("")["rebuild"] is True
+           and polypaint.resolve_settings("", rebuild=False)["rebuild"] is False)
+    done = subprocess.run([sys.executable, str(ROOT / "asset_gatekeeper.py"), str(source), "--bake",
+                           "--bake-triangles", "3000", "--bake-texture", "256", "--bake-no-rebuild",
+                           "--no-color"], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=600)
+    expect("--bake-no-rebuild on the command line",
+           (WORK / "SM_Person_LP.glb").is_file() and "rebuilt" not in done.stdout + done.stderr,
+           (done.stdout + done.stderr)[-400:])
+finally:
+    shutil.rmtree(WORK, ignore_errors=True)
+finish()
