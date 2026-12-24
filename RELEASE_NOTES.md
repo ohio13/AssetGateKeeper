@@ -16,7 +16,7 @@
   shoulders and hips. A reducer leaves long triangles down a straight arm, with nothing
   to bend at. Four generated people, 1.8 m tall, at 3,000 triangles and
   bent by 110 degrees, are off the sculpt by 1.8 mm at the elbow (3.2 without the
-  rings), 2.0 at the shoulder (3.7), 2.5 at the knee (3.8) and 2.7 at the hip (3.0);
+  rings), 2.0 at the shoulder (3.7), 2.3 at the knee (3.5) and 2.6 at the hip (3.0);
   standing still the body is 0.6 mm off (0.5).
   Limbs made of separate parts, cuffs and armour are reduced as before.
 * **Ears** up to 3,500 triangles are built afresh too, with a rim and a bowl, unless
