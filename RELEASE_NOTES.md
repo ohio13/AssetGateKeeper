@@ -1,4 +1,4 @@
-# v0.1.0-alpha.2 (23 Dec 2026)
+# v0.1.0-alpha.2 (24 Dec 2026)
 
 The second alpha. The gate now looks inside the mesh, the materials, the rig and the
 clips; it checks one asset against several platforms at once; and it says what changed
