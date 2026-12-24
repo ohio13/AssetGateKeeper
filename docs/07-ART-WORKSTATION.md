@@ -183,7 +183,7 @@ across one eye) is not mirrored, and the result says so. It needs
 with the exact install command. The same bake from a terminal:
 `asset-gatekeeper SM_Hero_HP_03.obj --bake-polypaint`.
 
-**Rebuild face, hands and feet** (ticked) is for characters. A reducer takes
+**Rebuild face and hands** (ticked) is for characters. A reducer takes
 away whatever changes the shape least, which is fine for a back and poor for a
 hand: fingers become lopsided spikes and the two halves of a face do not match.
 With it, these parts are built afresh over the sculpt, laid out as a modeller
@@ -194,11 +194,11 @@ would, and the rest is reduced to meet them, vertex on vertex:
   budget. An open eye or an open mouth keeps its opening. An eyeball that is one
   round piece becomes even rings (22 to 318 triangles), the same for both eyes;
   hair, glasses, lashes and eyes made of several pieces stay as they are;
-* each **finger**: three to eight sided rings along it, closer at the joints,
-  and a rounded tip;
-* **bare feet**, up to 20,000 triangles: the front of the foot as one form
-  round all five toes - the normal map draws the toes. Above that each toe is
-  kept by the reducer.
+* each **finger**: four to eight sided rings along it, closer at the joints,
+  and a blunt or rounded tip.
+
+Up to 9,000 triangles the points of the rest are then moved to where the mesh lies
+closest to what can be seen of the sculpt. Bare feet keep their toes, from the reducer.
 
 The face is found from the shape alone, so a grey sculpt works as well as a
 painted one. It needs an upright model (Y up), a budget of 1,500 to 60,000

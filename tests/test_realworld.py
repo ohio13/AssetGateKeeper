@@ -567,6 +567,12 @@ try:
     expect("across a sharp edge each triangle keeps its own normal",
            _npp.allclose(_normals[0], [0, 0, 1]) and _npp.allclose(_normals[1], [0, 1, 0]),
            _normals.round(2).tolist())
+    _mapped = polypaint._corner_normals(_ridge, _ridge_faces, islands=_ridge_faces)
+    expect("... but is shaded round inside a UV island, where the normal map draws the "
+           "fold (24 Dec 2026)", _npp.allclose(_mapped[0][0], _mapped[1][0]), _mapped.round(2).tolist())
+    _apart = polypaint._corner_normals(_ridge, _ridge_faces,
+                                       islands=_npp.array([(0, 1, 2), (3, 4, 5)]))
+    expect("... and stays hard where two islands meet", _npp.allclose(_apart, _normals))
     _gentle = _npp.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, -1, 0.3)], float)
     _gentle_normals = polypaint._corner_normals(_gentle, _npp.array([(0, 1, 2), (0, 3, 1)]))
     expect("... and a gentle bend is smoothed (the shared corners agree)",

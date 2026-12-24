@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 """
-Rebuilding faces, hands and feet for a game mesh (24 Dec 2026)
+Rebuilding faces and hands for a game mesh (24 Dec 2026)
 ==============================================================
 The bake (engine/polypaint.py) brings a sculpt down to a triangle budget by
 edge collapse: it removes, one after another, the edges that change the shape
-least. That is right for a back or a thigh and wrong for a face, a hand and a
-foot. At 3,000 triangles fingers came out as lopsided spikes, toes took
-triangles nobody sees, and the two halves of a face did not match.
+least. That is right for a back, a thigh and a foot, and wrong for a face and a
+hand: at 3,000 triangles fingers came out as lopsided spikes, and the two halves
+of a face did not match.
 
 This module does those parts the way a modeller does: it finds each one and
 builds it afresh, laid out for what it is, over the sculpt's surface:
 
 * **Fingers** - rings of the same number of points square to the finger's own
   centre line, closer together at the joints, and a cap.
-* **Bare feet** - the front of the foot as one form (a sole, two sides, a top)
-  round all five toes; the toes themselves are the normal map's business. From
-  FOOT_TOES triangles up there are enough for the reducer to keep each toe.
 * **The face** - a layout of our own (_layout): loops round the eyes and the
   mouth, a line down the nose, the right side the mirror image of the left.
   The features are found on the shape alone by a small regression (see
@@ -53,23 +50,17 @@ FACE_RELIEF = 0.50
 #: this something else was taken for it (300 made-up faces with expressions have
 #: it at 0.48-0.70, eight models of people at 0.54-0.65; a face mask, 0.47).
 FACE_MOUTH = (0.48, 0.72)
-#: From this many triangles up a foot's toes are left to the reducer.
-FOOT_TOES = 20000
 
 #: triangles up to -> (sides, stations along the finger: 0 its root, 1 its tip)
 FINGERS = (
-    (2500, 3, (0, .42, .70, .90)),
-    (4500, 4, (0, .40, .68, .91)),
-    (8000, 5, (0, .34, .46, .70, .93)),
+    (2500, 4, (0, .52, .95)),
+    (4500, 5, (0, .40, .68, .96)),
+    (8000, 6, (0, .34, .46, .70, .80, .94)),
     (20000, 6, (0, .18, .34, .40, .46, .64, .70, .76, .90, .97)),
     (MOST_TRIANGLES, 8, (0, .1, .2, .3, .36, .42, .48, .56, .64, .70, .76, .84, .91, .96, .985)),
 )
-#: triangles up to -> (points round the foot, stations from the ball to the toes)
-FEET = (
-    (4500, 6, (0, .55, .93)),
-    (8000, 8, (0, .4, .75, .95)),
-    (FOOT_TOES, 10, (0, .3, .55, .78, .95)),
-)
+#: The last ring of a finger with a flat end, against the finger just below it.
+BLUNT = 0.86
 #: triangles up to -> (face layout, times each triangle is split in four)
 FACES = ((2500, 1, 0), (4500, 2, 0), (8000, 1, 1), (16000, 2, 1), (32000, 1, 2), (MOST_TRIANGLES, 2, 2))
 
@@ -410,7 +401,7 @@ def _cut_off(positions, faces, centre, axis, section, ring):
 # ---------------------------------------------------------------------------
 
 class _Digit:
-    """A finger or a toe: its centre line, from where it joins to its tip."""
+    """A finger: its centre line, from where it joins to its tip."""
 
     def __init__(self, positions, faces, field, tip, join, members, across):
         import numpy as np
@@ -481,7 +472,7 @@ class _Digit:
             ring = _round(curve, sides, np.pi / sides, middle)
             along = float(centre @ axis)
             if last:
-                ring = middle + (ring - middle) * (0.80 if sides <= 5 else 0.62)
+                ring = middle + (ring - middle) * (BLUNT if sides <= 5 else 0.62)
                 along += (t - min(t, 0.90)) * self.length
             rings.append(ring[:, :1] * x + ring[:, 1:] * y + along * axis)
             if base is None:
@@ -492,14 +483,18 @@ class _Digit:
         # Every ring starts at the same corner: no twist along the finger.
         triangles = _skin(len(rings), sides, points)
         top = [(len(rings) - 1) * sides + j for j in range(sides)]
-        points = np.r_[points, [self.line[-1]]]
-        triangles += [(top[j], top[(j + 1) % sides], len(points) - 1) for j in range(sides)]
+        if sides <= 5:
+            # Cut off flat: a point drawn from so few corners is a spike.
+            triangles += [(top[0], top[j], top[j + 1]) for j in range(1, sides - 1)]
+        else:
+            points = np.r_[points, [self.line[-1]]]
+            triangles += [(top[j], top[(j + 1) % sides], len(points) - 1) for j in range(sides)]
         return points, _outward(points, triangles), base
 
 
 def _digits(positions, faces, graph, label, height: float, end: int, longest: float,
             least: float = 0.012):
-    """The fingers (or toes) round one end of a body."""
+    """The fingers round one end of a body."""
     import numpy as np
     near = _distance(graph, end, limit=0.286 * height)
     inside = np.isfinite(near)
@@ -530,97 +525,190 @@ def _digits(positions, faces, graph, label, height: float, end: int, longest: fl
 
 
 # ---------------------------------------------------------------------------
-# Feet
+# The finished mesh, fitted to the sculpt
 # ---------------------------------------------------------------------------
 
-class _Foot:
-    """The front of a bare foot: where it starts and which way it points."""
+#: How often every point is moved to where the triangles round it lie closest to
+#: the sculpt, and how many places on the sculpt that is measured at.
+FIT_ROUNDS = 5
+FIT_SAMPLES = (20, 30000, 150000)           # per triangle, at least, at most
+#: No point ends further off the sculpt than this share of its height.
+FIT_OFF = 0.0012
+#: Past this many triangles it makes no difference worth the wait.
+FIT_MOST = 9000
+FIT_STIFF = 0.06                            # neighbours move alike
+FIT_SLIDE = 0.04                            # along the surface, against across it
 
-    def __init__(self, positions, faces, near, toes, height: float, low: float):
-        import numpy as np
-        self.axis = None
-        tips = np.array([toe.tip for toe in toes])
-        roots = np.array([toe.root for toe in toes])
-        up = np.array([0.0, 1.0, 0.0])
-        foot = np.isfinite(near)
-        sole = positions[foot & (positions[:, 1] < low + 0.035 * height)][:, [0, 2]]
-        if len(sole) < 8:
-            return
-        long_ = np.linalg.svd(sole - sole.mean(axis=0), full_matrices=False)[2][0]
-        if long_ @ (tips.mean(axis=0)[[0, 2]] - sole.mean(axis=0)) < 0:
-            long_ = -long_
-        # Square to the line the toes start from (it runs aslant), when that is
-        # within reason: the foot's own length has the last word.
-        line = np.linalg.svd(roots[:, [0, 2]] - roots[:, [0, 2]].mean(axis=0), full_matrices=False)[2][0]
-        square = np.array([line[1], -line[0]])
-        square = square if square @ long_ > 0 else -square
-        turn = np.arctan2(long_[0] * square[1] - long_[1] * square[0], long_ @ square)
-        turn = np.clip(turn, -np.radians(22), np.radians(22))
-        x, z = long_
-        axis = np.array([x * np.cos(turn) - z * np.sin(turn), 0.0, x * np.sin(turn) + z * np.cos(turn)])
-        self.among = np.flatnonzero(foot[faces].all(axis=1))
-        self.base = roots.mean(axis=0)
-        self.end = float((positions[foot] @ axis).max())
-        start = float((roots @ axis).min()) - 0.004 * height
-        reach = self.end - start
-        # Back from the toes' roots until one curve goes round the whole foot.
-        for back in np.arange(0.0, 1.0, 0.08):
-            at = start - back * reach
-            centre = self.base + (at - self.base @ axis) * axis
-            if len(_sections(positions, faces, self.among, centre, axis)) == 1:
-                self.start = at - 0.03 * reach
-                self.axis, self.side = axis, np.cross(up, axis)
-                return
 
-    def form(self, positions, faces, count: int, stations, back: float = 0.0):
-        """(points, triangles, base plane): rings round the hull of all the toes'
-        sections, capped in front; the first ``count`` points are the first ring, ``back``
-        of the toes' length further back than it need be."""
-        import numpy as np
-        from scipy.spatial import ConvexHull
-        axis, up = self.axis, np.array([0.0, 1.0, 0.0])
-        rings, base = [], None
-        for t in stations:
-            at = self.start + (t - back * (1 - t)) * (self.end - self.start)
-            centre = self.base + (at - self.base @ axis) * axis
-            curves = [c[0] for c in _sections(positions, faces, self.among, centre, axis)]
-            if not curves:
-                if t == 0:
-                    return None
-                continue
-            flat = [np.c_[c @ self.side, c @ up] for c in curves]
-            if t == 0:
-                outline = max(flat, key=lambda c: float(np.prod(np.ptp(c, axis=0))))
-                base = (centre, axis)
-            else:
-                every = np.concatenate(flat)
-                if float(np.ptp(every, axis=0).min()) <= 0:
-                    continue
-                outline = every[ConvexHull(every).vertices]
-            # Even angles after the box is made square: a foot is far wider than high.
-            low, high = outline.min(axis=0), outline.max(axis=0)
-            half = np.maximum((high - low) / 2, 1e-12)
-            # A side of the ring, not a corner, lies along the sole; nothing below it.
-            phase = ((0.75 * count - 0.5) % 1.0) * 2 * np.pi / count
-            ring = np.clip(_round((outline - (low + high) / 2) / half, count, phase, np.zeros(2), 1.3),
-                           -1, 1) * half + (low + high) / 2
-            rings.append(ring[:, :1] * self.side + ring[:, 1:] * up + at * axis)
-        if len(rings) < 2 or base is None:
-            return None
-        points = np.concatenate(rings)
-        triangles = _skin(len(rings), count, points)
-        top = [(len(rings) - 1) * count + j for j in range(count)]
-        first = int(np.argmin(points[top] @ self.side))
-        top = top[first:] + top[:first]
-        i, j = 0, count - 1                       # strips from the top edge to the sole's
-        while j - i >= 2:
-            if (i + count - 1 - j) % 2 == 0:
-                triangles.append((top[i], top[i + 1], top[j]))
-                i += 1
-            else:
-                triangles.append((top[i], top[j - 1], top[j]))
-                j -= 1
-        return points, _outward(points, triangles), base
+def _unit(vectors):
+    import numpy as np
+    return vectors / np.maximum(np.linalg.norm(vectors, axis=-1, keepdims=True), 1e-30)
+
+
+def _normals(points, faces):
+    import numpy as np
+    corner = points[faces]
+    return np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+
+
+def _nearest_facing(at, facing, points, faces, reach: float, closest):
+    """For each place with its normal: the nearest triangle that faces its way
+    (-1 further than ``reach``), the corner weights of the nearest point, and how
+    far it is."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    corner = points[faces]
+    normal = _unit(_normals(points, faces))
+    grid = np.array([(i, j, 4 - i - j) for i in range(5) for j in range(5 - i)]) / 4
+    grid = grid * 0.94 + 0.02
+    spots = np.einsum("sk,fkc->fsc", grid, corner)
+    # A normal counts as distance too, so that thin things keep their sides apart.
+    scale = 2 * reach
+    tree = cKDTree(np.c_[spots.reshape(-1, 3), np.repeat(normal, len(grid), axis=0) * scale])
+    out, share, far = np.full(len(at), -1, np.int64), np.zeros((len(at), 3)), np.full(len(at), reach)
+    for start in range(0, len(at), 40000):
+        q, n = at[start:start + 40000], facing[start:start + 40000]
+        _, found = tree.query(np.c_[q, n * scale], k=6, workers=-1)
+        near = found // len(grid)
+        a = corner[near, 0]
+        ab, ac = corner[near, 1] - a, corner[near, 2] - a
+        v, w = closest(a - q[:, None], ab, ac)
+        gap = np.linalg.norm(a + v[..., None] * ab + w[..., None] * ac - q[:, None], axis=2)
+        turned = np.einsum("nkc,nc->nk", normal[near], n)
+        gap = np.where(np.isfinite(gap) & (turned > 0.35), gap, np.inf)
+        best = gap.argmin(axis=1)
+        row = np.arange(len(q))
+        fine = gap[row, best] < reach
+        out[start:start + len(q)] = np.where(fine, near[row, best], -1)
+        far[start:start + len(q)] = np.minimum(gap[row, best], reach)
+        v, w = v[row, best], w[row, best]
+        share[start:start + len(q)] = np.nan_to_num(np.c_[1 - v - w, v, w])
+    return out, share, far
+
+
+def _keep_facing(points, step, faces, first) -> bool:
+    """``step`` made shorter where it would turn a triangle far from the way it
+    faced to begin with (``first``, its normal), or press it flat; whether any was."""
+    import numpy as np
+    big = np.linalg.norm(first, axis=1)
+    for turn in range(16):
+        made = _normals(points + step, faces)
+        now = np.linalg.norm(made, axis=1)
+        bad = ((made * first).sum(axis=1) < 0.5 * big * now) | (now < 0.3 * big)
+        bad &= step[faces].any(axis=(1, 2))
+        if not bad.any():
+            return turn > 0
+        step[np.unique(faces[bad])] *= 0.5 if turn < 8 else 0.0
+    step[:] = 0.0
+    return True
+
+
+def fit(points, faces, sculpt_points, sculpt_faces, held, size: float, closest):
+    """``points`` moved so that the triangles between them lie closest to the
+    sculpt; the triangles stay as they are. A reducer leaves its points on the
+    sculpt, and flat triangles between points on a round form all lie inside it.
+    No point goes far off the sculpt for it, or the tip of an ear runs out past
+    the ear.
+    ``held`` (bool per point) stay; nothing is turned over."""
+    import numpy as np
+    from scipy.sparse import bmat, coo_matrix, diags, identity
+    from scipy.sparse.linalg import splu
+    from scipy.spatial import cKDTree
+    points = np.array(points, np.float64)
+    random = np.random.default_rng(0)
+    area = np.linalg.norm(_normals(sculpt_points, sculpt_faces), axis=1)
+    count = int(np.clip(FIT_SAMPLES[0] * len(faces), *FIT_SAMPLES[1:]))
+    chance = area / area.sum()
+    face = random.choice(len(sculpt_faces), count, p=chance)
+    r = random.random((count, 2))
+    r = np.where(r.sum(axis=1, keepdims=True) > 1, 1 - r, r)
+    corner = sculpt_points[sculpt_faces[face]]
+    at = corner[:, 0] + r[:, :1] * (corner[:, 1] - corner[:, 0]) + r[:, 1:] * (corner[:, 2] - corner[:, 0])
+    facing = _unit(_normals(sculpt_points, sculpt_faces[face]))
+    free = np.flatnonzero(~held)
+    place = np.full(len(points), -1)
+    place[free] = np.arange(len(free))
+    edges = _edges(faces)
+    links = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(points),) * 2)
+    links = links + links.T
+    even = (diags(np.asarray(links.sum(axis=1)).ravel()) - links).tocsr()[free][:, free]
+    first = _normals(points, faces)
+    reach = 0.02 * size
+    found = _nearest_facing(at, facing, points, faces, reach, closest)
+    # The sculpt's surface itself, for the points: how far each is off it.
+    corner = sculpt_points[sculpt_faces]
+    middles = cKDTree(corner.mean(axis=1))
+
+    def surface(p):
+        nearest = middles.query(p, k=min(16, len(corner)), workers=-1)[1].reshape(len(p), -1)
+        a = corner[nearest, 0]
+        ab, ac = corner[nearest, 1] - a, corner[nearest, 2] - a
+        v, w = closest(a - p[:, None], ab, ac)
+        spot = a + v[..., None] * ab + w[..., None] * ac
+        gap = np.nan_to_num(np.linalg.norm(spot - p[:, None], axis=2), nan=np.inf)
+        best = gap.argmin(axis=1)
+        return spot[np.arange(len(p)), best], gap[np.arange(len(p)), best]
+    allowed = np.maximum(surface(points[free])[1], FIT_OFF * size)
+    for turn in range(FIT_ROUNDS):
+        near, share, far = found
+        got = near >= 0
+        tri, w = faces[near[got]], share[got]
+        q, n = at[got], facing[got]
+        off = q - np.einsum("nk,nkc->nc", w, points[tri])
+        rows = np.repeat(np.arange(len(q)), 3)
+        hold = place[tri].ravel()
+        mine = hold >= 0
+        each = np.bincount(near[got], minlength=len(faces))[near[got]]
+        weight = 1.0 / np.maximum(each, 4)                       # every triangle alike
+        size_of = np.sqrt(np.linalg.norm(first, axis=1))
+        size_of /= size_of.mean()
+        weight = weight * size_of[near[got]]
+        base = coo_matrix((w.ravel()[mine], (rows[mine], hold[mine])), shape=(len(q), len(free))).tocsr()
+        # Across the surface in full, along it only a little: a matrix of 3 x 3 blocks.
+        blocks = [[None] * 3 for _ in range(3)]
+        right = []
+        for i in range(3):
+            for j in range(i, 3):
+                m = weight * ((1 - FIT_SLIDE) * n[:, i] * n[:, j] + (FIT_SLIDE if i == j else 0.0))
+                block = base.T @ diags(m) @ base
+                blocks[i][j] = block
+                if i != j:
+                    blocks[j][i] = block
+            pull = weight * ((1 - FIT_SLIDE) * n[:, i] * (n * off).sum(axis=1) + FIT_SLIDE * off[:, i])
+            right.append(base.T @ pull)
+        level = FIT_STIFF / (turn + 1)
+        for i in range(3):
+            blocks[i][i] = blocks[i][i] + level * even / 6 + 1e-3 * identity(len(free))
+        move = splu(bmat(blocks).tocsc()).solve(np.concatenate(right)).reshape(3, -1).T
+        most = 0.01 * size
+        long_ = np.linalg.norm(move, axis=1, keepdims=True)
+        move *= np.minimum(1.0, most / np.maximum(long_, 1e-30))
+        step = np.zeros_like(points)
+        aim = points[free] + move
+        spot, gap = surface(aim)
+        aim = spot + (aim - spot) * np.minimum(1.0, allowed / np.maximum(gap, 1e-30))[:, None]
+        step[free] = aim - points[free]
+        _keep_facing(points, step, faces, first)
+        # Only where the places round a point come nearer for it.
+        for _ in range(3):
+            found = _nearest_facing(at, facing, points + step, faces, reach, closest)
+            gain = found[2] ** 2 - far ** 2
+            score = np.zeros(len(points))
+            for index in (near, found[0]):
+                on = index >= 0
+                for k in range(3):
+                    score += np.bincount(faces[index[on], k], gain[on], minlength=len(points))
+            worse = (score > 0) & step.any(axis=1)
+            if not worse.any():
+                break
+            step[worse] = 0.0
+        else:
+            found = _nearest_facing(at, facing, points + step, faces, reach, closest)
+        shorter = _keep_facing(points, step, faces, first)
+        points += step
+        if shorter and turn + 1 < FIT_ROUNDS:
+            found = _nearest_facing(at, facing, points, faces, reach, closest)
+    return points
 
 
 # ---------------------------------------------------------------------------
@@ -1816,14 +1904,16 @@ def _cut_face(positions, faces, points, layout_faces, rim, apart: float):
 # ---------------------------------------------------------------------------
 
 class Parts:
-    """The face, hands and feet of one model, found once; reduce() makes the
+    """The face and hands of one model, found once; reduce() makes the
     game mesh at a budget with them rebuilt."""
 
     def __init__(self, simplify, reduce_even: Callable, reduce_weighted: Callable,
-                 complexity: Callable, positions, faces, triangles: int):
+                 complexity: Callable, closest: Callable,
+                 positions, faces, triangles: int):
         import numpy as np
         self.simplify, self.reduce_even = simplify, reduce_even
         self.reduce_weighted, self.complexity = reduce_weighted, complexity
+        self.closest = closest
         self.positions = np.asarray(positions, np.float64)
         self.faces = np.asarray(faces, np.int64)
         times, least, most = CUT_FROM
@@ -1834,7 +1924,8 @@ class Parts:
             # A light model's triangles are larger than the rings' sides: each is
             # split in four, on the same surface, so that a cut can follow a ring.
             self.near, self.near_faces = _split(self.near, self.near_faces)
-        self.hands, self.feet, self.face = [], [], None
+        self.hands, self.face = [], None
+        self.outside = None
         self.why = ""                          # why reduce() gave None
         used = np.unique(self.near_faces)
         self.height = float(np.ptp(self.near[used, 1])) if len(used) else 0.0
@@ -1843,8 +1934,36 @@ class Parts:
         body = self._limbs()
         self._find_the_face(body)
 
+    def _outside(self):
+        """The sculpt's triangles that can be seen from somewhere outside: not a
+        mouth's or a socket's inside, nor a body under its clothes."""
+        import numpy as np
+        from scipy.spatial import cKDTree
+        if self.outside is None:
+            seen = np.zeros(len(self.near_faces), bool)
+            used = self.near[np.unique(self.near_faces)]
+            texels = 900
+            for turned, yaws in ((False, range(0, 360, 30)), (True, (0, 180))):
+                # From above and below: the model laid on its back.
+                points = self.near[:, [0, 2, 1]] * [1, -1, 1] if turned else self.near
+                middle = (used.min(axis=0) + used.max(axis=0)) / 2
+                middle = middle[[0, 2, 1]] * [1, -1, 1] if turned else middle
+                view = _View(points, self.near_faces)
+                unit = 1.5 * float(np.ptp(used, axis=0).max()) / texels
+                for yaw in np.radians(yaws):
+                    hit = view.seen(yaw, (middle @ view.axes(yaw)[0], middle[1]), unit, texels, texels)
+                    seen[hit[hit >= 0]] = True
+            middles = self.near[self.near_faces].mean(axis=1)
+            facing = _unit(_normals(self.near, self.near_faces))
+            tree = cKDTree(np.c_[middles[seen], facing[seen] * 0.02 * self.height])
+            gap = tree.query(np.c_[self.positions[self.faces].mean(axis=1),
+                                   _unit(_normals(self.positions, self.faces)) * 0.02 * self.height],
+                             workers=-1)[0]
+            self.outside = np.flatnonzero(gap < 0.012 * self.height)
+        return self.outside
+
     def _limbs(self) -> bool:
-        """Hands and feet; whether the model looks like a whole body."""
+        """The hands; whether the model looks like a whole body."""
         graph, used = _graph(self.near, self.near_faces)
         label = _labels(len(self.near), self.near_faces)
         ends = _ends(self.near, graph, used)
@@ -1858,12 +1977,6 @@ class Parts:
             digits, _ = _digits(self.near, self.near_faces, graph, label, height, end, 0.12)
             if 3 <= len(digits) <= 6:
                 self.hands.append(digits)
-        for end in feet:
-            toes, near = _digits(self.near, self.near_faces, graph, label, height, end, 0.06, 0.008)
-            if len(toes) >= 3:
-                foot = _Foot(self.near, self.near_faces, near, toes, height, low)
-                if foot.axis is not None:
-                    self.feet.append(foot)
         return len(ends) >= 3
 
     def _find_the_face(self, body: bool) -> None:
@@ -1896,11 +2009,11 @@ class Parts:
             self.face = face
 
     def __bool__(self) -> bool:
-        return bool(self.hands or self.feet or self.face)
+        return bool(self.hands or self.face)
 
     def _forms(self, triangles: int, simpler: int):
-        """The parts at one size: [(what, [(points, faces, how to cut), ...])], each
-        with a few places to start from: where two fingers' roots run into each
+        """The fingers at one size: [[(points, faces, how to cut), ...]], each with a
+        few places to start from: where two fingers' roots run into each
         other, the next one a little further out is cut instead."""
         out = []
         sides, stations = _level(FINGERS, triangles, simpler)
@@ -1910,14 +2023,7 @@ class Parts:
                         for start in (0.0, 0.07, 0.14, 0.22)]
                 made = [tube for tube in made if tube is not None]
                 if made:
-                    out.append(("finger", made))
-        count, along = _level(FEET, triangles, simpler)
-        for foot in self.feet if triangles <= FOOT_TOES else ():
-            made = [foot.form(self.near, self.near_faces, count, along, back)
-                    for back in (0.0, 0.06, 0.12, 0.2)]
-            made = [form for form in made if form is not None]
-            if made:
-                out.append(("foot", made))
+                    out.append(made)
         return out
 
     @staticmethod
@@ -1938,7 +2044,7 @@ class Parts:
         ``triangles``, or None when nothing could be rebuilt."""
         import numpy as np
         from scipy.spatial import cKDTree
-        self.why = "no face, hands or bare feet found"
+        self.why = "no face or hands found"
         if not self:
             return None
         self.why = f"only between {LEAST_TRIANGLES:,} and {MOST_TRIANGLES:,} triangles"
@@ -1950,7 +2056,7 @@ class Parts:
         for simpler in range(3):
             forms = self._forms(triangles, simpler)
             kind = _level(FACES, triangles, simpler) if self.face else None
-            size = sum(len(made[0][1]) for _, made in forms) + (len(_layout(*kind)["faces"]) if kind else 0)
+            size = sum(len(made[0][1]) for made in forms) + (len(_layout(*kind)["faces"]) if kind else 0)
             if size <= MOST_SHARE * triangles:
                 break
         else:
@@ -1958,7 +2064,7 @@ class Parts:
             return None
         self.why = "none of the parts could be cut out cleanly"
         points, faces = self.near, self.near_faces
-        rings, made = [], {"face": 0, "eyes": 0, "fingers": 0, "feet": 0, "triangles": 0}
+        rings, made = [], {"face": 0, "eyes": 0, "fingers": 0, "triangles": 0}
         # The rim a little further in, then a simpler layout, where the skin cannot
         # be cut along the first (a lash's slit, a seam in the way).
         sizes = [] if kind is None else [kind] + [k for k in (_level(FACES, triangles, simpler + 1),)
@@ -1982,7 +2088,7 @@ class Parts:
                     rings.append((np.zeros(0, np.int64), ball[0], ball[1]))
                     made["eyes"] += 1
             break
-        for what, choices in forms:
+        for choices in forms:
             for form, form_faces, (centre, axis) in choices:
                 count = _first_ring(form, centre, axis)
                 reach = 2.2 * float(np.linalg.norm(form[:count] - centre, axis=1).max())
@@ -1995,7 +2101,7 @@ class Parts:
                     continue
                 points, faces, ring = cut
                 rings.append((ring, form, form_faces))
-                made["feet" if what == "foot" else "fingers"] += 1
+                made["fingers"] += 1
                 break
         if not rings:
             return None
@@ -2026,6 +2132,7 @@ class Parts:
         self.why = ""
         every, triangles_ = [points], [faces]
         total = len(points)
+        still = [np.zeros(0, np.int64)]
         for ring, form, form_faces in rings:
             count = len(ring)
             same = np.zeros(0, np.int64)                    # an eyeball meets nothing
@@ -2034,10 +2141,22 @@ class Parts:
                 if gap.max() > 0:
                     return None
             number = np.r_[same, total + np.arange(len(form) - count)]
+            still.append(number[count:])
             every.append(form[count:])
             triangles_.append(number[form_faces])
             total += len(form) - count
-        return np.concatenate(every), np.concatenate(triangles_), made
+        points, faces = np.concatenate(every), np.concatenate(triangles_)
+        if triangles <= FIT_MOST:
+            # What was laid over the sculpt already stays: a face's halves alike, a
+            # finger's rings even.
+            held = np.zeros(len(points), bool)
+            held[np.concatenate(still)] = True
+            pairs = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+            edges, uses = np.unique(pairs, axis=0, return_counts=True)
+            held[edges[uses != 2]] = True                     # and every open edge
+            points = fit(points, faces, self.positions, self.faces[self._outside()], held,
+                         self.height, self.closest)
+        return points, faces, made
 
 
 def _first_ring(form, centre, axis) -> int:
@@ -2058,7 +2177,5 @@ def describe(made: Optional[dict]) -> str:
         parts.append("both eyeballs" if made["eyes"] == 2 else "one eyeball")
     if made["fingers"]:
         parts.append(f"{made['fingers']} fingers (rings along each)")
-    if made["feet"]:
-        parts.append("the front of " + ("both feet" if made["feet"] == 2 else "one foot"))
     return ("rebuilt over the sculpt instead of reduced: " + ", ".join(parts)
             + f" - {made['triangles']:,} triangles in all")

@@ -73,8 +73,8 @@ Naming is yours to define: pick one or more ready-made conventions (`unreal`, `u
 Sculpts are covered too: an `.obj` whose colour is ZBrush Polypaint is flagged
 (most programs show it grey), and `asset-gatekeeper <file.obj> --bake-polypaint`
 turns it into a game asset: a reduced `.glb` with UVs, a baked BaseColor
-texture and a normal map, sized to your budget. A character's face, fingers and
-bare feet are built afresh over the sculpt - loops round the eyes and mouth,
+texture and a normal map, sized to your budget. A character's face and
+fingers are built afresh over the sculpt - loops round the eyes and mouth,
 even rings along each finger - instead of left to the reducer. `--bake-preset n64` makes a
 Nintendo 64 style one instead (about 1,200 triangles, 64 px, 16 colours).
 

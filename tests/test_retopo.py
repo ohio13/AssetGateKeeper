@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuilding faces, hands and feet (engine/retopo.py), on a person modelled
+"""Rebuilding faces and hands (engine/retopo.py), on a person modelled
 here (tests/modelled_figure.py): nothing is downloaded and nobody's work is used."""
 
 from __future__ import annotations
@@ -60,25 +60,34 @@ def volume(points, faces):
     return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6)
 
 
-def spread(points, faces, count, seed=0):
-    """Points spread evenly over a surface."""
+def spread(points, faces, count, seed=0, whose=False):
+    """Points spread evenly over a surface (``whose``: and their triangles)."""
     chance = np.random.RandomState(seed)
     a, b, c = (points[faces[:, k]] for k in range(3))
     area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
     pick = chance.choice(len(faces), count, p=area / area.sum())
     u, v = np.sqrt(chance.rand(count))[:, None], chance.rand(count)[:, None]
-    return a[pick] * (1 - u) + b[pick] * u * (1 - v) + c[pick] * u * v
+    out = a[pick] * (1 - u) + b[pick] * u * (1 - v) + c[pick] * u * v
+    return (out, pick) if whose else out
 
 
 def off(source, low):
     """How far the source's surface is from the low mesh, in millimetres: (mean, worst 1%)"""
-    far = cKDTree(spread(*low, 300000)).query(spread(*source, 40000, 1))[0] * 1000
+    at = spread(*source, 40000, 1)
+    points, faces = np.asarray(low[0], float), np.asarray(low[1])
+    spots, whose = spread(points, faces, 100000, whose=True)
+    near = whose[cKDTree(spots).query(at, k=12)[1]]
+    a, b, c = (points[faces[near][..., k]] for k in range(3))
+    v, w = polypaint._closest_on_triangles(a - at[:, None], b - a, c - a)
+    far = np.linalg.norm(a + v[..., None] * (b - a) + w[..., None] * (c - a) - at[:, None], axis=2)
+    far = np.nanmin(far, axis=1) * 1000
     return float(far.mean()), float(np.percentile(far, 99))
 
 
 def parts_of(points, faces, triangles):
     return retopo.Parts(simplify, polypaint._reduce, polypaint._reduce_weighted,
-                        polypaint._complexity, points, faces, triangles)
+                        polypaint._complexity, polypaint._closest_on_triangles,
+                        points, faces, triangles)
 
 
 try:
@@ -112,13 +121,13 @@ try:
 
     print("the person at 3,000 triangles")
     parts = parts_of(body, triangles, 3000)
-    expect("ten fingers, two feet and the face are found",
-           [len(hand) for hand in parts.hands] == [5, 5] and len(parts.feet) == 2
+    expect("ten fingers and the face are found",
+           [len(hand) for hand in parts.hands] == [5, 5]
            and parts.face is not None,
-           ([len(hand) for hand in parts.hands], len(parts.feet), parts.face))
+           ([len(hand) for hand in parts.hands], parts.face))
     made = parts.reduce(3000)
     expect("... and all rebuilt", made is not None and made[2]["fingers"] == 10
-           and made[2]["feet"] == 2 and made[2]["face"] > 0, made and made[2] or parts.why)
+           and made[2]["face"] > 0, made and made[2] or parts.why)
     points, faces, what = made
     expect("the budget holds to the triangle", 2990 <= len(faces) <= 3000, len(faces))
     expect("the parts meet the rest: no open edge, none of three triangles", uses(faces) == (0, 0),
@@ -133,7 +142,21 @@ try:
            and np.allclose(points[:, 0].max(), body[:, 0].max(), atol=0.004),
            (np.ptp(points[:, 0]), np.ptp(body[:, 0])))
     mean, worst = off((body, triangles), (points, faces))
-    expect("the whole stays close to the sculpt", mean < 2.0 and worst < 9, (mean, worst))
+    expect("the whole stays close to the sculpt", mean < 0.8 and worst < 9, (mean, worst))
+    most, retopo.FIT_MOST = retopo.FIT_MOST, 0
+    loose = parts.reduce(3000)
+    retopo.FIT_MOST = most
+    before = off((body, triangles), loose[:2])
+    expect("... closer for the rest having been fitted to it", mean < 0.9 * before[0],
+           (mean, before[0]))
+    expect("... with the triangles as they were and none turned over",
+           np.array_equal(loose[1], faces)
+           and (retopo._normals(points, faces) * retopo._normals(loose[0], faces)).sum(axis=1).min() > 0)
+    # 24 Dec 2026: for a day the front of a bare foot was one form round all five toes.
+    toes = [len(retopo._sections(points, faces, np.flatnonzero(
+        (points[faces][:, :, 0] * side > 0).all(axis=1) & (points[faces][:, :, 1] < .1).all(axis=1)),
+        np.array([side * .14, .015, .135]), np.array([0.0, 0.0, 1.0]))) for side in (-1, 1)]
+    expect("bare feet keep their toes apart", min(toes) >= 3, toes)
     face = parts.face
     eyes = face.centre[1] + 0.45 * face.apart
     expect("the eyes are found where they were modelled (62 mm apart, 1.69 m up)",
@@ -156,8 +179,7 @@ try:
         again = parts_of(body, triangles, budget).reduce(budget)
         expect(f"{budget:,} triangles: within budget and closed",
                again is not None and 0.98 * budget <= len(again[1]) <= budget
-               and uses(again[1]) == (0, 0) and again[2]["fingers"] == 10
-               and (again[2]["feet"] == 2) == (budget <= retopo.FOOT_TOES),
+               and uses(again[1]) == (0, 0) and again[2]["fingers"] == 10,
                again and (len(again[1]), uses(again[1]), again[2]))
     light = polypaint._reduce(simplify, body, triangles, 9000)
     again = parts_of(*light, 3000).reduce(3000)
@@ -263,7 +285,7 @@ try:
     result = polypaint.bake(source, WORK / "new", triangles=3000, texture=256)
     expect("the bake rebuilds by itself and says what",
            result["rebuilt"].get("fingers") == 10 and "10 fingers" in result["note"]
-           and "the front of both feet" in result["note"] and result["triangles"] <= 3000,
+           and result["triangles"] <= 3000,
            (result["rebuilt"], result["note"]))
     result = polypaint.bake(source, WORK / "old", triangles=3000, texture=256, rebuild=False)
     expect("... and not when told not to", result["rebuilt"] == {} and "rebuilt" not in result["note"],
