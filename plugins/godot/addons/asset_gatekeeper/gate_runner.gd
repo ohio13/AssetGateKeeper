@@ -195,7 +195,8 @@ static func path_key(path: String, windows: bool) -> String:
 static func new_result(path: String, full_path: String) -> Dictionary:
 	return {
 		"path": path, "file": full_path,
-		# "passed", "failed" (FAILED or ERROR), or "not_checked" (no verdict)
+		# "passed", "failed" (FAILED or ERROR), "skipped" (the project leaves it out: an
+		# .agkignore, [filters] include, a TextureGenerator preview), or "not_checked" (no verdict)
 		"outcome": "not_checked",
 		"status": "", "metric": "", "problems": [], "warnings": [],
 		"reason": "", "exit": -1,
@@ -330,7 +331,10 @@ static func _read_verdict(result: Dictionary, verdict: Dictionary, code: int) ->
 	result.metric = str(verdict.get("metric", ""))
 	result.problems = _strings(verdict.get("problems", []))
 	result.warnings = _strings(verdict.get("warnings", []))
-	if not passed and result.problems.is_empty():
+	if result.status == "SKIPPED":
+		result.outcome = "skipped"
+		result.reason = str(verdict.get("skipped", ""))
+	elif not passed and result.problems.is_empty():
 		result.problems = ["failed (exit %d) without a reason" % code]
 
 

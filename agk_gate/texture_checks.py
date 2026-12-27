@@ -390,6 +390,8 @@ def _judge_mask(pixels, layout: tuple) -> list[str]:
             twin = next((other for other, held in enumerate(layout) if held and other != index
                          and spread > 0.02 and float(np.mean(np.abs(channel - channels[other]))) < 2 / 255),
                         None)
+            if float(channel.max()) < 0.02:
+                twin = None        # no metal at all, and an empty detail mask: two black channels, not a copy
             between = float(np.mean((channel > 0.15) & (channel < 0.85)))
             if twin is not None:
                 findings.append(f"{where} is a copy of the {layout[twin]}: metallic was never put in, so "

@@ -52,6 +52,8 @@ RULE_SEVERITY: dict[str, str] = {
     "texture_slots": "warn", "transparency": "warn",
     # what the engine will do with the file (agk_gate/engine_settings.py)
     "import_settings": "warn", "nanite": "warn", "gltf_validator": "fail",
+    # ... and what a Godot build with no editor window leaves undone: asked for only
+    "godot_strict": "off",
     # mesh health (agk_gate/mesh_health.py)
     **HEALTH_RULES,
 }
@@ -102,6 +104,7 @@ RULE_WORDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("transparency", "Blended although nothing is see-through"))),
     ("Engines", (
         ("import_settings", "Unity or Godot will import it wrongly"),
+        ("godot_strict", "Godot settings that a command-line build leaves wrong"),
         ("nanite", "Something Nanite cannot draw"),
         ("gltf_validator", "Errors from Khronos' glTF validator"))),
 )
@@ -196,6 +199,9 @@ class Budget:
     # to the scanned folder, from [filters] libraries; a folder holding an
     # .agklibrary file counts too (agk_gate/audit.py).
     libraries: tuple[str, ...] = ()
+    # TextureGenerator's preview pictures and test models are left out of a scan;
+    # [filters] previews = true checks them too (agk_gate/texturegenerator.py).
+    check_previews: bool = False
 
     # - reference & hierarchy auditing - #
     # On by default: a .gltf pointing at a texture nobody shipped is broken in
@@ -488,10 +494,13 @@ class Budget:
         filters = document.get("filters") or {}
         if not isinstance(filters, dict):
             raise ConfigError("[filters] must be a table")
-        _reject_unknown(filters, ("exclude", "include", "libraries"), "[filters]")
+        _reject_unknown(filters, ("exclude", "include", "libraries", "previews"), "[filters]")
         exclude = _read_strings(filters, "exclude", "[filters]") if "exclude" in filters else None
         include = _read_strings(filters, "include", "[filters]") if "include" in filters else None
         libraries = _read_strings(filters, "libraries", "[filters]") if "libraries" in filters else None
+        previews = filters.get("previews", cls.check_previews)
+        if not isinstance(previews, bool):
+            raise ConfigError("[filters].previews must be true or false")
 
         mesh = document.get("mesh", {})
         texture = document.get("texture", {})
@@ -604,6 +613,7 @@ class Budget:
             exclude=defaults.exclude if exclude is None else exclude,
             include=defaults.include if include is None else include,
             libraries=defaults.libraries if libraries is None else libraries,
+            check_previews=previews,
             severity=_read_severities(document.get("severity")),
             pbr_check=defaults.pbr_check if pbr_check is None else pbr_check,
             n64_tmem=defaults.n64_tmem if n64_tmem is None else n64_tmem,
@@ -1975,6 +1985,8 @@ def resolve_budget(root: Path, args: argparse.Namespace,
         overrides["exclude"] = tuple(args.exclude)
     if getattr(args, "include", None):
         overrides["include"] = tuple(args.include)
+    if getattr(args, "godot_strict", None):
+        overrides["severity"] = budget.with_severity(godot_strict="fail").severity
     if getattr(args, "require_indexed", None):
         # Asking for an index audit without the transform audit would silently
         # skip the pivot checks that make the audit useful.

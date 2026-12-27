@@ -179,8 +179,19 @@ jobs:
   # plugins/godot in a real Godot: the add-on's check code headless, then the
   # editor itself importing a project with the add-on enabled.
   godot-plugin:
-    name: godot plug-in · headless 4.2.2
+    name: godot plug-in · headless ${{ matrix.godot.version }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        godot:
+          - version: "4.2.2"
+            sha512: 4c0294f437b97cf14f848d921ed028cb6e100ebbfcf6480f2d50292d001221cf29cda73f0a96a8c0e80b145b65cdbf7e422252dbbe17e79d883753e500306276
+          - version: "4.8"
+            sha512: 3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
+    env:
+      GODOT_VERSION: ${{ matrix.godot.version }}
+      GODOT_SHA512: ${{ matrix.godot.sha512 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -190,12 +201,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "trimesh<6" "pillow<13" numpy charset-normalizer DracoPy
-      - name: Download Godot 4.2.2 (checksum from the release's SHA512-SUMS.txt)
+      - name: Download Godot (checksum from the release's SHA512-SUMS.txt)
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/godot.zip" https://github.com/godotengine/godot/releases/download/4.2.2-stable/Godot_v4.2.2-stable_linux.x86_64.zip
-          echo "4c0294f437b97cf14f848d921ed028cb6e100ebbfcf6480f2d50292d001221cf29cda73f0a96a8c0e80b145b65cdbf7e422252dbbe17e79d883753e500306276  $RUNNER_TEMP/godot.zip" | sha512sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "$GODOT_SHA512  $RUNNER_TEMP/godot.zip" | sha512sum -c -
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
-          echo "GODOT=$RUNNER_TEMP/godot/Godot_v4.2.2-stable_linux.x86_64" >> "$GITHUB_ENV"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
       - name: Godot plug-in suite
         run: python tests/test_engine_plugins.py --only godot --require
 

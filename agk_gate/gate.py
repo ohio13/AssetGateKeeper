@@ -1615,6 +1615,10 @@ class Gatekeeper:
                 problems.append(Finding.of("animated_images", moving))
             problems.extend(Finding.of("import_settings", text) for text
                             in engine_settings.texture_findings(path, width, height))
+            if self.budget.severity_of("godot_strict") != "off":
+                unattended = engine_settings.godot_strict_finding(path, width, height)
+                if unattended:
+                    problems.append(Finding.of("godot_strict", unattended))
             # What the pixels say (17 Nov 2026): normal maps and packed masks.
             problems.extend(self._pixel_findings(path, in_gltf))
 

@@ -46,10 +46,10 @@ func clear_results() -> void:
 	_rows.clear()
 
 
-## Show or remove one asset's row: failures and "not checked" are listed, passes are removed.
+## Show or remove one asset's row: failures and "not checked" are listed, passes (and files the project leaves out) are removed.
 func show_result(result: Dictionary) -> void:
 	var path: String = result.path
-	if result.outcome == "passed":
+	if result.outcome in ["passed", "skipped"]:
 		if _rows.has(path):
 			_list.remove_item(_rows[path])
 			_reindex()

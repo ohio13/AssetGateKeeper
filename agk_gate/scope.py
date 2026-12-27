@@ -15,6 +15,9 @@ Three layers, the way version control and engines already do it:
 * ``[filters] exclude`` (or ``--exclude``): unchanged, matched against the file
   name or full path.
 
+And one thing nobody has to write down: the pictures TextureGenerator makes of its
+own textures (agk_gate/texturegenerator.py), unless ``[filters] previews = true``.
+
 Matching ignores letter case everywhere: Git for Windows does the same
 (core.ignorecase), and a rule must not pass on an artist's PC and fail on the
 Linux build machine.
@@ -27,6 +30,8 @@ import re
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Optional, Sequence
+
+from agk_gate.texturegenerator import is_preview
 
 IGNORE_FILE = ".agkignore"
 
@@ -125,11 +130,13 @@ class Scope:
     """What a scan of ``root`` leaves out, and why."""
 
     def __init__(self, root: Path, include: Sequence[str] = (), exclude: Sequence[str] = (),
-                 ignore_files: bool = True):
+                 ignore_files: bool = True, previews: bool = False):
         self.root = Path(root)
         self.include = tuple(item for item in include if item and item.strip())
         self.exclude = tuple(exclude)
         self.ignore_files = ignore_files
+        #: Check TextureGenerator's preview pictures as well?
+        self.previews = previews
         self._ignore_cache: dict[str, list] = {}
         #: Folders the walk did not enter (an .agkignore said so).
         self.pruned_folders: list[Path] = []
@@ -194,12 +201,15 @@ class Scope:
     # - together - #
 
     def reason(self, path: Path) -> str:
-        """'' when the file is in scope, else 'ignored' (.agkignore) or 'outside'
-        ([filters] include). [filters] exclude is judged by is_candidate()."""
+        """'' when the file is in scope, else 'ignored' (.agkignore), 'outside'
+        ([filters] include) or 'preview' (TextureGenerator's own pictures).
+        [filters] exclude is judged by is_candidate()."""
         if self.ignored(path):
             return "ignored"
         if not self.included(path):
             return "outside"
+        if not self.previews and is_preview(path, self.root):
+            return "preview"
         return ""
 
     def walk_folder(self, folder: Path) -> bool:
@@ -209,6 +219,14 @@ class Scope:
             return False
         return True
 
+
+#: Why a file was not checked, in words, for the callers that check one file.
+REASON_WORDS = {
+    "ignored": "an .agkignore leaves it out",
+    "outside": "outside [filters] include",
+    "preview": "a picture TextureGenerator made to look at, not a texture to ship "
+               "([filters] previews = true checks it)",
+}
 
 #: What marks the top of a project when one file is checked on its own (a
 #: version-control hook, a DCC button): its rules, or the repository.
@@ -234,4 +252,5 @@ def project_root_for(path: Path) -> Path:
 def scope_for(root: Path, budget) -> Scope:
     """The scope a budget asks for, over ``root``."""
     return Scope(Path(root), getattr(budget, "include", ()) or (),
-                 getattr(budget, "exclude", ()) or ())
+                 getattr(budget, "exclude", ()) or (),
+                 previews=getattr(budget, "check_previews", False))

@@ -117,6 +117,7 @@ DEFAULT_TEXTURE_SUFFIXES: tuple[str, ...] = (
     "_AO", "_AmbientOcclusion", "_Occlusion",
     "_Emissive", "_Emission", "_Height", "_Displacement", "_Bump",
     "_Opacity", "_Alpha", "_Mask", "_Specular", "_Gloss", "_Glossiness",
+    "_Macro", "_Detail", "_DetailNormal", "_DetailMask",
     "_diff", "_nor", "_rough", "_arm", "_disp", "_spec", "_metal",
     "_D", "_N", "_R", "_M")
 
@@ -129,6 +130,8 @@ COMMON_MAP_WORDS: tuple[str, ...] = (
     "_BaseColor", "_Albedo", "_Diffuse", "_Normal", "_Roughness", "_Metallic", "_Metalness",
     "_AO", "_AmbientOcclusion", "_Occlusion", "_Height", "_Displacement", "_Bump",
     "_Emissive", "_Emission", "_Opacity", "_Alpha", "_Mask", "_Specular",
+    # Laid over the others: slow variation that hides the repeat, and close-up grain.
+    "_Macro", "_Detail", "_DetailNormal", "_DetailMask",
     # Poly Haven's short names (CC0 library, Blender's default PBR naming).
     "_diff", "_nor", "_rough", "_arm", "_disp", "_spec", "_metal")
 

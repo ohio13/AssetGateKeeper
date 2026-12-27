@@ -4,6 +4,7 @@ form each engine writes them."""
 import json
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -145,6 +146,78 @@ expect("... with Detect 3D off, no compression and no mip maps are said",
        len(said(godot(picture("g/off_BaseColor.png"), detect=0))) == 2, said(WORK / "g/off_BaseColor.png"))
 expect("a normal map told it is not one", any("Compress > Normal Map" in line for line in
        said(godot(picture("g/rock_Normal.png", FLAT_NORMAL), normal=2))))
+
+print("2b. Godot from the command line ([severity] godot_strict)")
+strict = agk.Budget().with_severity(godot_strict="fail")
+
+
+def failed(path, budget=strict):
+    return [str(item) for item in agk.Gatekeeper(budget).check(path).problems
+            if getattr(item, "rule", "") == "godot_strict"]
+
+
+untouched = godot(picture("g/untouched_Normal.png", FLAT_NORMAL))
+expect("off unless asked for: Godot's own first settings pass", agk.Gatekeeper(agk.Budget()).check(untouched).passed)
+expect("asked for, one line names all three things and how to set them", len(failed(untouched)) == 1
+       and all(text in failed(untouched)[0] for text in (
+           "uncompressed in video memory, without mip maps and not packed as a normal map",
+           "Mode to VRAM Compressed", "Generate to On", "Normal Map to Enable")), failed(untouched))
+expect("what the open editor writes after drawing it passes (4.2.2 and 4.8 write the same)",
+       failed(godot(picture("g/drawn_Normal.png", FLAT_NORMAL), mode=2, normal=1, mips="true", detect=0)) == [])
+expect("Basis Universal is compressed as well",
+       failed(godot(picture("g/basis_BaseColor.png"), mode=4, mips="true", detect=0)) == [])
+expect("a normal map left on Detect is packed as colours", any("not packed as a normal map" in line and "mip" not in line
+       for line in failed(godot(picture("g/half_Normal.png", FLAT_NORMAL), mode=2, mips="true", detect=0))))
+chosen = godot(picture("g/chosen_BaseColor.png"), detect=0)
+expect("Detect 3D switched off is somebody's choice: a note as before, never this failure",
+       failed(chosen) == [] and len(said(chosen, strict)) == 2, said(chosen, strict))
+expect("a small texture, or one whose name is no surface map, is left alone",
+       failed(godot(picture("g/tiny_BaseColor.png", size=128))) == []
+       and failed(godot(picture("g/title_screen.png"))) == [])
+expect("a macro map is a surface map too", failed(godot(picture("g/rock_Macro.png", size=256))) != [])
+kept = picture("g/kept_BaseColor.png")
+Path(f"{kept}.import").write_text('[remap]\n\nimporter="keep"\n', encoding="utf-8")
+expect("a file Godot is told to keep as it is has nothing to set", failed(kept) == [])
+expect("outside a Godot project a texture without a .import says nothing", failed(picture("bare_BaseColor.png")) == [])
+
+game = WORK / "game"
+fresh = picture("game/art/new_BaseColor.png")
+(game / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="t"\n', encoding="utf-8")
+expect("in one, it gets Godot's own first settings: said before the first import",
+       any("no Godot import settings yet (new_BaseColor.png.import)" in line for line in failed(fresh)), failed(fresh))
+expect("... not for a format Godot does not import", failed(picture("game/art/scan_BaseColor.tif")) == [])
+(game / "project.godot").write_text(
+    'config_version=5\n\n[importer_defaults]\n\ntexture={\n"compress/mode": 2,\n"mipmaps/generate": true\n}\n'
+    '\n[rendering]\n\na="b"\n', encoding="utf-8")
+expect("... nor when Project Settings > Import Defaults gives new textures the right ones", failed(fresh) == [], failed(fresh))
+expect("... which cannot know a normal map", any("not packed as a normal map" in line and "mip" not in line
+       for line in failed(picture("game/art/new_Normal.png", FLAT_NORMAL))))
+(game / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+(game / "art" / ".gdignore").write_text("", encoding="utf-8")
+expect("a folder with a .gdignore is not imported at all", failed(fresh) == [])
+(game / "art" / ".gdignore").unlink()
+
+
+def run_gate(*arguments):
+    return subprocess.run([sys.executable, str(ROOT / "asset_gatekeeper.py"), *map(str, arguments), "--once", "--no-color"],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+(game / "rules.toml").write_text("[tags.art]\nmax_texture_edge = 512\n", encoding="utf-8")
+expect("the folder passes as it always did", run_gate(game).returncode == 0)
+asked_for = run_gate(game, "--godot-strict")
+expect("--godot-strict fails it, inside a category too",
+       asked_for.returncode == 1 and "no Godot import settings yet" in asked_for.stdout, asked_for.stdout[-500:])
+godot(fresh, mode=2, mips="true", detect=0)
+godot(WORK / "game/art/new_Normal.png", mode=2, normal=1, mips="true", detect=0)
+settled = run_gate(game, "--godot-strict")
+expect("... and passes it once the .import files are right, though the pictures did not change (no stale verdict)",
+       settled.returncode == 0, settled.stdout[-500:])
+(game / "rules.toml").write_text('[severity]\ngodot_strict = "warn"\n', encoding="utf-8")
+Path(f"{fresh}.import").unlink()
+noted = run_gate(game)
+expect('[severity] godot_strict = "warn" notes it', noted.returncode == 0
+       and "note: no Godot import settings yet" in noted.stdout, noted.stdout[-500:])
 
 print("3. a green channel the engine turns over")
 _rng = np.random.default_rng(7)

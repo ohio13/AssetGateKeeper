@@ -34,6 +34,8 @@ namespace AssetGatekeeper.Editor
         Failed,
         /// <summary>The gate did not give a verdict: not installed, crashed, timed out.</summary>
         NotChecked,
+        /// <summary>The project leaves it out: an .agkignore, [filters] include, a TextureGenerator preview.</summary>
+        Skipped,
     }
 
     /// <summary>The verdict for one file, as the plug-in uses it.</summary>
@@ -658,7 +660,12 @@ namespace AssetGatekeeper.Editor
             result.Problems = AsStrings(verdict, "problems");
             result.Warnings = AsStrings(verdict, "warnings");
             result.Reason = "";
-            if (!passed && result.Problems.Count == 0)
+            if (result.Status == "SKIPPED")
+            {
+                result.Outcome = GateOutcome.Skipped;
+                result.Reason = AsString(verdict, "skipped");
+            }
+            else if (!passed && result.Problems.Count == 0)
                 result.Problems.Add("failed (exit " + exitCode + ") without a reason");
         }
 

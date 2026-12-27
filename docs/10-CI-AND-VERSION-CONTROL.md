@@ -57,6 +57,11 @@ Exit codes are the contract: `0` clean, `1` budget failure, `2` the gate could
 not run (bad rules, missing folder). Give code 2 a different colour in your
 dashboard; it usually means a bad merged `rules.toml`, not a bad asset.
 
+A Godot game exported on the build machine (`godot --headless --export-release ...`)
+needs `--godot-strict` as well: textures that only the open editor would set up for 3D
+fail before the export instead of shipping uncompressed
+([05](05-RULES-REFERENCE.md#texture)).
+
 ### Reports your CI server shows per asset
 
 ```

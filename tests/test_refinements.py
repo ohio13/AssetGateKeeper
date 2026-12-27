@@ -419,6 +419,76 @@ try:
     verdict = agk.Gatekeeper(agk.Budget()).check(curves)
     expect("an FBX of curves says so, not 'corrupt export'",
            any("it holds only 2 NURBS curves" in p for p in verdict.problems), verdict.problems)
+
+    print("11. TextureGenerator's previews (27 Dec 2026)")
+
+    def paint(folder, name, size=(64, 64)):
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", size, (120, 110, 100)).save(path)
+        return path
+
+    def material(folder, layout):
+        """One material as TextureGenerator lays it out: the pictures apart ("now") or among the sets ("before")."""
+        for where, name in (("high", "Wall"), ("variant_B/high", "WallB")):
+            paint(folder, f"{where}/T_{name}_BaseColor.png")
+            (folder / where / f"T_{name}.json").write_text('{"generator": "texgen 0.1.0"}', encoding="utf-8")
+        paint(folder, "T_Wall_Macro.png")
+        pictures = ["Overview_Wall.png", "Wall_3D_test.jpg", "Wall_mixed_high.jpg", "Wall_mixed_n64.jpg"]
+        if layout == "now":
+            pictures = ["preview/" + name for name in pictures] + [
+                "preview/high/Preview_Wall_tiling3x3.png", "preview/high/Preview_Wall_sphere.png",
+                "preview/variant_B/high/WallB_AntiTile_preview.jpg", "preview/weather_before_after.jpg"]
+        else:
+            pictures += ["high/preview/Preview_Wall_tiling3x3.png", "high/preview/Preview_Wall_cube.png",
+                         "high/T_Wall_AntiTile_preview.jpg"]
+        for name in pictures:
+            paint(folder, name, (1536, 1536))
+        return len(pictures)
+
+    for layout in ("now", "before"):
+        game = fresh(f"game_{layout}")
+        (game / "rules.toml").write_text('[texture]\nmax_edge = 1024\n[naming]\npreset = ["godot"]\n', encoding="utf-8")
+        count = material(game / "textures" / "Wall", layout)
+        run = run_gate(game)
+        expect(f"a material copied into a project ({layout}): its textures pass with no note, its pictures are counted",
+               run.returncode == 0 and "3 asset(s): 3 passed" in run.stdout and "note:" not in run.stdout
+               and f"{count} TextureGenerator previews" in run.stdout, run.stdout[-600:])
+        for manifest in game.rglob("T_*.json"):
+            manifest.unlink()
+        named = run_gate(game)
+        loose = 1 if layout == "now" else 0          # weather_before_after.jpg: nothing but the folder says so
+        expect("... with the .json files left behind, the names and the set beside them are enough",
+               f"{count - loose} TextureGenerator previews" in named.stdout, named.stdout[-600:])
+    (game / "rules.toml").write_text('[texture]\nmax_edge = 1024\n[filters]\npreviews = true\n', encoding="utf-8")
+    run = run_gate(game)
+    expect("[filters] previews = true checks them", run.returncode == 1 and "TextureGenerator preview" not in run.stdout
+           and "1536x1536 exceeds the 1024x1024" in run.stdout, run.stdout[-400:])
+    (game / "rules.toml").write_text('[filters]\npreviews = "yes"\n', encoding="utf-8")
+    expect("... and anything but true or false is refused", run_gate(game).returncode == 2)
+    own = fresh("own")
+    for name in ("Rock_BaseColor.png", "Rock_Mixed_AO.png", "preview/title.png", "Overview_Castle.png",
+                 "Preview_Sword_sphere.png", "Crowd_models.png", "Overview.png"):
+        paint(own, name)
+    (own / "T_Notes.json").write_text('{"generator": "something else"}', encoding="utf-8")
+    run = run_gate(own)
+    expect("somebody's own pictures with such names are checked: no set of that name is near them",
+           "7 asset(s)" in run.stdout and "preview" not in run.stdout.rsplit("asset(s)", 1)[-1], run.stdout[-600:])
+    stone = np.zeros((64, 64, 3), np.uint8)
+    stone[..., 1] = np.random.default_rng(3).integers(70, 255, (64, 64))
+    Image.fromarray(stone).save(own / "Rock_MaskMap.png")
+    expect("Unity's mask map of a stone: no metal and no detail mask, so two black channels and no note",
+           texture_checks.mask_findings(own / "Rock_MaskMap.png", ("metallic", "occlusion", "detail mask")) == [])
+    stone[..., 0] = stone[..., 2] = np.random.default_rng(4).integers(0, 255, (64, 64))
+    Image.fromarray(stone).save(own / "Wrong_MaskMap.png")
+    expect("... a detail mask copied into metallic is still said", any("copy of the detail mask" in line for line in
+           texture_checks.mask_findings(own / "Wrong_MaskMap.png", ("metallic", "occlusion", "detail mask"))))
+    tiling = next((WORK / "game_now").rglob("Preview_Wall_tiling3x3.png"))
+    alone = run_gate(tiling, "--json")
+    row = json.loads(alone.stdout.splitlines()[0])
+    expect("asked for by name: a SKIPPED line with the reason, exit 0, and no summary that calls it a pass",
+           alone.returncode == 0 and row["status"] == "SKIPPED" and "TextureGenerator" in row["skipped"]
+           and row["problems"] == [] and "not checked:" in alone.stderr, alone.stdout)
 finally:
     shutil.rmtree(WORK, ignore_errors=True)
 
