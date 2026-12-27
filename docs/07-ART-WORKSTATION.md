@@ -183,7 +183,7 @@ across one eye) is not mirrored, and the result says so. It needs
 with the exact install command. The same bake from a terminal:
 `asset-gatekeeper SM_Hero_HP_03.obj --bake-polypaint`.
 
-**Rebuild face and hands** (ticked) is for characters. A reducer takes
+**Rebuild face, hands and joints** (ticked) is for characters. A reducer takes
 away whatever changes the shape least, which is fine for a back and poor for a
 hand: fingers become lopsided spikes and the two halves of a face do not match.
 With it, these parts are built afresh over the sculpt, laid out as a modeller
@@ -195,7 +195,14 @@ would, and the rest is reduced to meet them, vertex on vertex:
   round piece becomes even rings (22 to 318 triangles), the same for both eyes;
   hair, glasses, lashes and eyes made of several pieces stay as they are;
 * each **finger**: four to eight sided rings along it, closer at the joints,
-  and a blunt or rounded tip.
+  and a blunt or rounded tip;
+* the **ears**, up to 3,500 triangles: a rim, a bowl, and room behind. Ears mostly
+  under hair are left alone, and with more triangles the reducer does them as well;
+* the **joints**: bands of even rings round the elbows, knees, shoulders and hips.
+  A reducer leaves long triangles down a straight arm, with nothing to bend at;
+  with the rings a bent elbow or knee stays much closer to the sculpt's. It costs
+  a little accuracy standing still. Joints it cannot trace as one tube (a cuff, a
+  strap, armour, a limb made of separate parts) are reduced as before.
 
 Up to 9,000 triangles the points of the rest are then moved to where the mesh lies
 closest to what can be seen of the sculpt. Bare feet keep their toes, from the reducer.

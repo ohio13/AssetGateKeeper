@@ -7,11 +7,20 @@
   closed against them, and each finger gets even rings and a blunt or rounded tip.
   The rest is reduced to meet them, with no gap, and up to 9,000 triangles its
   points are then moved to where the mesh lies closest to the sculpt. The face is
-  found from the shape alone, painted or not. On by default (**Rebuild face and
-  hands** in the Workstation, `--bake-no-rebuild` to turn it off), for upright
+  found from the shape alone, painted or not. On by default (**Rebuild face,
+  hands and joints** in the Workstation, `--bake-no-rebuild` to turn it off), for upright
   characters from 1,500 to 60,000 triangles; helmets, masks, mittens and robots'
   hands are reduced as before.
   Such a bake takes about 8 seconds longer at 3,000 triangles, 20 from 8,000 up.
+* **Joints that bend.** The bake puts bands of even rings round the elbows, knees,
+  shoulders and hips. A reducer leaves long triangles down a straight arm, with nothing
+  to bend at. Four generated people, 1.8 m tall, at 3,000 triangles and
+  bent by 110 degrees, are off the sculpt by 1.8 mm at the elbow (3.2 without the
+  rings), 2.0 at the shoulder (3.7), 2.3 at the knee (3.5) and 2.6 at the hip (3.0);
+  standing still the body is 0.6 mm off (0.5).
+  Limbs made of separate parts, cuffs and armour are reduced as before.
+* **Ears** up to 3,500 triangles are built afresh too, with a rim and a bowl, unless
+  hair covers them.
 * **All bakes keep the shape better.** The reducer was run in one fast pass; it now
   goes gently, in steps, in the same time.
 * **Smoother shading.** With a normal map, a fold inside a UV island is shaded

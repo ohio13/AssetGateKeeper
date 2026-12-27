@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Rebuilding faces and hands for a game mesh (24 Dec 2026)
+Rebuilding faces, hands and joints for a game mesh (24 Dec 2026)
 ==============================================================
 The bake (engine/polypaint.py) brings a sculpt down to a triangle budget by
 edge collapse: it removes, one after another, the edges that change the shape
@@ -17,6 +17,11 @@ builds it afresh, laid out for what it is, over the sculpt's surface:
   mouth, a line down the nose, the right side the mirror image of the left.
   The features are found on the shape alone by a small regression (see
   tools/train_face_finder.py), so an unpainted sculpt works too.
+* **The ears** of a small mesh - a ring on the head, one where the ear's back
+  meets it, the rim, and rings into the bowl. With more triangles the reducer
+  does an ear as well.
+* **Joints** - bands of even rings round the elbows, knees, shoulders and hips. A
+  reducer sees a straight arm as one long tube and leaves nothing there to bend.
 
 Each part ends in a ring. The sculpt is cut there, the hole's edge is moved
 onto the ring's points, the rest is reduced with those points held, and the two
@@ -63,6 +68,26 @@ FINGERS = (
 BLUNT = 0.86
 #: triangles up to -> (face layout, times each triangle is split in four)
 FACES = ((2500, 1, 0), (4500, 2, 0), (8000, 1, 1), (16000, 2, 1), (32000, 1, 2), (MOST_TRIANGLES, 2, 2))
+
+#: triangles up to -> (points round an ear, its rings inside the rim as shares of
+#: the way out). Past the last there are enough for the reducer to do it as well.
+EARS = (
+    (2500, 6, (.45,)),
+    (3500, 8, (.62, .34)),
+)
+#: triangles up to -> (points round an arm, round a leg, rings at an elbow or knee,
+#: at a shoulder or hip)
+JOINTS = (
+    (2500, 6, 8, 4, 3),
+    (4500, 9, 12, 4, 3),
+    (8000, 12, 16, 5, 3),
+    (16000, 16, 22, 6, 4),
+    (32000, 20, 28, 8, 5),
+    (MOST_TRIANGLES, 26, 36, 12, 7),
+)
+
+#: An ear with less of it bare than this (hair over it) is left to the reducer.
+EAR_BARE = 0.7
 
 #: triangles up to -> (points round an eyeball, its rings in degrees from the
 #: front). The back, which nothing sees, is closed flat.
@@ -344,10 +369,10 @@ def _open_ring(faces, rings) -> bool:
     return bool((uses == 1).all()) and len(odd) == len(want) and bool((odd == want).all())
 
 
-def _cut_off(positions, faces, centre, axis, section, ring):
-    """What lies beyond a plane section taken off the mesh, and the hole's edge
-    moved onto the points of ``ring``: (positions, faces, the ring's vertices), or
-    None when the section does not part the end from the rest."""
+def _slice(positions, faces, centre, axis, section):
+    """The triangles of a plane section split along it: (new points on the plane,
+    the triangles that were not hit, those behind the plane, those beyond it).
+    The new points are numbered on from the mesh's own."""
     import numpy as np
     count = len(positions)
     side = (positions - centre) @ axis
@@ -373,27 +398,87 @@ def _cut_off(positions, faces, centre, axis, section, ring):
         far += [(m, b, c), (m, c, n)]
     keep = np.ones(len(faces), bool)
     keep[list(hit)] = False
-    rest = faces[keep]
-    label = _labels(count, rest)
-    beyond = {v for face in high for v in face if v < count}
-    behind = {v for face in low for v in face if v < count}
-    gone = np.isin(label, np.unique(label[list(beyond)]))
-    if not behind or gone[list(behind)].any() or gone[rest[:, 0]].mean() > 0.5:
-        return None
-    edge = np.array(extra)
+    return np.array(extra), faces[keep], np.array(low), np.array(high)
+
+
+def _onto_ring(edge, ring):
+    """Which point of ``ring`` every point of a hole's edge moves to, or None. Every
+    point of the ring gets a point of the edge, or it would hang loose."""
+    import numpy as np
     if len(edge) < len(ring):
         return None
     apart = np.linalg.norm(edge[:, None] - ring[None], axis=2)
     nearest = np.argmin(apart, axis=1)
-    # Every point of the ring gets a point of the edge, or it would hang loose.
     for k in np.flatnonzero(np.bincount(nearest, minlength=len(ring)) == 0):
         spare = np.bincount(nearest, minlength=len(ring))[nearest] > 1
         nearest[np.argmin(np.where(spare, apart[:, k], np.inf))] = k
-    onto = np.arange(count + len(edge))
-    onto[count:] = count + nearest
-    out = onto[np.concatenate([rest[~gone[rest[:, 0]]], np.array(low)])]
-    out = tidy(out)
+    return nearest
+
+
+def _cut_off(positions, faces, centre, axis, section, ring):
+    """What lies beyond a plane section taken off the mesh, and the hole's edge
+    moved onto the points of ``ring``: (positions, faces, the ring's vertices), or
+    None when the section does not part the end from the rest."""
+    import numpy as np
+    count = len(positions)
+    edge, rest, low, high = _slice(positions, faces, centre, axis, section)
+    label = _labels(count, rest)
+    beyond, behind = high[high < count], low[low < count]
+    gone = np.isin(label, np.unique(label[beyond]))
+    if not len(behind) or gone[behind].any() or gone[rest[:, 0]].mean() > 0.5:
+        return None
+    nearest = _onto_ring(edge, ring)
+    if nearest is None:
+        return None
+    onto = np.r_[np.arange(count), count + nearest]
+    out = tidy(onto[np.concatenate([rest[~gone[rest[:, 0]]], low])])
     return np.concatenate([positions, ring]), out, np.arange(count, count + len(ring))
+
+
+def _cut_out(positions, faces, first, last):
+    """The band of a limb between two plane sections taken out, the edges moved onto
+    the rings: ``first`` and ``last`` are (centre, axis, section, ring), the axes both
+    pointing from first to last. (positions, faces, both rings' vertices) or None."""
+    import numpy as np
+    count = len(positions)
+    if set(first[2][1].tolist()) & set(last[2][1].tolist()):
+        return None
+    edge_a, rest, low_a, high_a = _slice(positions, faces, *first[:3])
+    points = np.concatenate([positions, edge_a])
+    # The far section again on what is left: the same curve, other triangle numbers.
+    joined = np.concatenate([rest, low_a, high_a])
+    near = np.flatnonzero(np.linalg.norm(points[joined].mean(axis=1) - last[0], axis=1)
+                          < 2.2 * np.linalg.norm(last[3] - last[0], axis=1).max())
+    section = _nearest_section(points, joined, near, *last[:2])
+    if section is None or section[1].max() >= len(rest):
+        return None
+    middle = len(points)
+    edge_b, _, low_b, high_b = _slice(points, joined, *last[:2], section)
+    hit = np.zeros(len(joined), bool)
+    hit[section[1]] = True
+    rest = joined[:len(rest)][~hit[:len(rest)]]
+    label = _labels(count, rest)
+
+    def pieces(part):
+        own = part[part < count]
+        return set(label[own].tolist()) if len(own) else set()
+
+    band = pieces(high_a) | pieces(low_b)
+    if not band or band & (pieces(low_a) | pieces(high_b)):
+        return None                                     # the sections do not part the band
+    gone = np.isin(label[rest[:, 0]], list(band))
+    if gone.mean() > 0.3:
+        return None
+    on_a, on_b = _onto_ring(edge_a, first[3]), _onto_ring(edge_b, last[3])
+    if on_a is None or on_b is None:
+        return None
+    sides = len(first[3])
+    onto = np.r_[np.arange(count), count + on_a, count + sides + on_b]
+    if middle != count + len(edge_a):
+        return None
+    out = tidy(onto[np.concatenate([rest[~gone], low_a, high_b])])
+    return (np.concatenate([positions, first[3], last[3]]), out,
+            np.arange(count, count + sides), np.arange(count + sides, count + 2 * sides))
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +607,137 @@ def _digits(positions, faces, graph, label, height: float, end: int, longest: fl
                 digit.tip, digit.root = positions[tip], positions[members[np.argmin(field[members])]]
                 digits.append(digit)
     return digits, near
+
+
+# ---------------------------------------------------------------------------
+# Joints
+# ---------------------------------------------------------------------------
+
+class _Limb:
+    """An arm or a leg traced from its end inwards: its middle and its way at even
+    steps along the skin, up to where it runs into the trunk."""
+
+    def __init__(self, positions, faces, graph, end: int, height: float, arm: bool):
+        import numpy as np
+        self.positions, self.faces, self.height, self.arm = positions, faces, height, arm
+        self.places, self.sizes = np.zeros((0, 3)), np.zeros(0)
+        self.start, self.step = (0.12 if arm else 0.19), 0.01
+        far = _distance(graph, end, limit=0.72 * height)
+        edges = _edges(faces)
+        edges = edges[np.isfinite(far[edges]).all(axis=1)]
+        self.along = far[faces].mean(axis=1) / height
+        most = 0.05 if arm else 0.085                    # thicker than that is not a limb
+        places, sizes = [], []
+        for x in np.arange(self.start - 0.02, 0.68, self.step):
+            cut = edges[(far[edges[:, 0]] < x * height) != (far[edges[:, 1]] < x * height)]
+            spots = positions[cut].mean(axis=1)
+            if places:
+                spots = spots[np.linalg.norm(spots - places[-1], axis=1) < 0.12 * height]
+            if len(spots) < 4:
+                break
+            place, size = spots.mean(axis=0), 0.0
+            if len(places) >= 2:
+                way = _unit(place - places[-2])
+                section = self.section(x, place, way)
+                if section is not None:
+                    place, area = _middle_and_area(section[0], way)
+                    size = (area / np.pi) ** 0.5 / height
+                if section is None or size > most:
+                    break
+            places.append(place)
+            sizes.append(size)
+        self.places, self.sizes = np.array(places[2:]).reshape(-1, 3), np.array(sizes[2:])
+        self.top = self.start + self.step * (len(self.places) - 1)
+        self.other = self.top                   # how far the other one of the pair was traced
+
+    def section(self, x: float, centre, way):
+        import numpy as np
+        return _nearest_section(self.positions, self.faces, np.flatnonzero(
+            np.abs(self.along - x) < 0.07), centre, way)
+
+    def at(self, x: float):
+        """(middle, way inwards) ``x`` of the height from the end."""
+        import numpy as np
+
+        def place(y):
+            t = np.clip((y - self.start) / self.step, 0, len(self.places) - 1)
+            return np.array([np.interp(t, np.arange(len(self.places)), self.places[:, k]) for k in range(3)])
+        return place(x), _unit(place(x + 0.03) - place(x - 0.03))
+
+    def joints(self):
+        """[(which, how far from the end, half the length of its band)]: the elbow or
+        knee, and the last whole ring before the trunk."""
+        import numpy as np
+        top = self.top
+        # The shares are the true ones of 24 generated people of all ages and builds, whose
+        # joints are known: elbows come within 0.02 of the height, knees within 0.06.
+        low, share, least = (0.11, 0.54, 0.10) if self.arm else (0.17, 0.47, 0.16)
+        if top - low < least:
+            return []
+        middle = low + share * (max(top, self.other) - low)
+        if middle > top - 0.03:
+            return []
+        # A bent limb says itself where it bends.
+        x = np.arange(low + 0.3 * (top - low), low + 0.75 * (top - low), self.step)
+        x = x[(x > self.start + 0.03) & (x < top - 0.03)]
+        if len(x):
+            bend = [np.degrees(np.arccos(np.clip(self.at(y - 0.035)[1] @ self.at(y + 0.035)[1], -1, 1)))
+                    for y in x]
+            if max(bend) > 20:
+                middle = float(x[int(np.argmax(bend))])
+
+        def size(y):
+            return float(np.interp((y - self.start) / self.step, np.arange(len(self.sizes)), self.sizes))
+        out = [("elbow" if self.arm else "knee", middle, 1.3 * size(middle))]
+        half = min(0.8 * size(top), 0.48 * (top - middle - out[0][2]))
+        if half > 0.35 * size(top):
+            out.append(("shoulder" if self.arm else "hip", top - half, half))
+        return out
+
+    def band(self, middle: float, half: float, sides: int, rings: int):
+        """(points, triangles, (first plane), (last plane)): even rings round the limb,
+        the first and the last of them first; None where the limb is not one tube."""
+        import numpy as np
+        laid, planes, before = [], [], None
+        across = np.array([0.0, 0.0, 1.0])
+        if abs(self.at(middle)[1] @ across) > 0.8:
+            across = np.array([1.0, 0.0, 0.0])
+        for x in middle + half * np.linspace(-1, 1, rings):
+            centre, way = self.at(x)
+            section = self.section(x, centre, way)
+            if section is None:
+                return None
+            u = _unit(across - (across @ way) * way)
+            v = np.cross(way, u)
+            curve = np.c_[section[0] @ u, section[0] @ v]
+            place, area = _middle_and_area(section[0], way)
+            if before is not None and not 0.6 < area / before < 1.7:
+                return None                              # a cuff, a strap, armour
+            before = area
+            ring = _round(curve, sides, np.pi / sides, np.array([place @ u, place @ v]))
+            ring = ring[:, :1] * u + ring[:, 1:] * v + (centre @ way) * way
+            if laid and (((ring - planes[-1][0]) @ planes[-1][1]).min() <= 0
+                         or ((laid[-1] - centre) @ way).max() >= 0):
+                return None                              # rings that cross at a sharp bend
+            laid.append(ring)
+            planes.append((centre, way, section, ring))
+        points = np.concatenate(laid)
+        triangles = _outward(points, _skin(rings, sides, points))
+        # Both open ends first, as the cut has them.
+        order = np.r_[np.arange(sides), np.arange(len(points) - sides, len(points)),
+                      np.arange(sides, len(points) - sides)]
+        number = np.empty(len(order), np.int64)
+        number[order] = np.arange(len(order))
+        return points[order], number[triangles], planes[0], planes[-1]
+
+
+def _middle_and_area(curve, way):
+    """The middle of a closed curve's length, and the area inside it."""
+    import numpy as np
+    after = np.roll(curve, -1, axis=0)
+    weight = np.linalg.norm(after - curve, axis=1)
+    middle = ((curve + after) / 2 * weight[:, None]).sum(axis=0) / max(float(weight.sum()), 1e-30)
+    return middle, abs(float(np.cross(curve - middle, after - middle).sum(axis=0) @ way)) / 2
 
 
 # ---------------------------------------------------------------------------
@@ -1320,6 +1536,8 @@ class _Face:
         self.eyes = [self.target[k:k + 2].mean(axis=0) for k in (0, first)]
         self.balls = [self._eyeball(view, label, main, eye) for eye in self.eyes]
         self.openings = self._openings(view, label, main)
+        self.ears = [ear for ear in (_Ear(self, view, label, main, turn) for turn in (90, -90))
+                     if ear.outline is not None]
 
     def _eyeball(self, view, label, main: int, eye):
         """(piece, centre, radius, its points) of the eyeball behind one eye: the
@@ -1791,6 +2009,134 @@ class _Face:
                                     if made is not None]
 
 
+class _Ear:
+    """An ear: what stands out from the smooth side of the head, of an ear's size
+    and near where one belongs. ``outline`` is None when there is none, or when
+    hair covers most of it."""
+
+    def __init__(self, face, view, label, main: int, turn: int):
+        import numpy as np
+        from scipy import ndimage
+        self.outline, self.apart = None, face.apart
+        apart, size = face.apart, 240
+        yaw = face.yaw + np.radians(turn)
+        self.right, self.front = view.axes(yaw)
+        used = face.skin.positions[np.unique(face.skin.faces)]
+        used = used[np.abs(used[:, 1] - face.centre[1]) < apart] @ self.right
+        self.unit = unit = 3.4 * apart / size
+        self.corner = np.array([(used.min() + used.max()) / 2 - size / 2 * unit,
+                                face.centre[1] + 0.1 * apart + size / 2 * unit])
+        centre = self.corner + np.array([1, -1]) * size / 2 * unit
+        seen = face.skin.seen(yaw, centre, unit, size, size)
+        hit = seen >= 0
+        if hit.mean() < 0.2:
+            return
+        deep = np.where(hit, face.skin.positions[face.skin.faces[seen]].mean(axis=2) @ self.front, np.nan)
+        deep = ndimage.median_filter(np.where(hit, deep, np.nanmin(deep)), 3)
+        reach = int(0.36 * apart / unit)
+        y, x = np.mgrid[-reach:reach + 1, -reach:reach + 1]
+        head = ndimage.grey_opening(deep, footprint=x ** 2 + y ** 2 <= reach ** 2)
+        piece, _ = ndimage.label(ndimage.binary_opening(hit & (deep - head > 0.055 * apart)))
+        best = 0, 0
+        for k, (rows, cols) in enumerate(ndimage.find_objects(piece), 1):
+            tall, wide = (rows.stop - rows.start) * unit / apart, (cols.stop - cols.start) * unit / apart
+            at = (size / 2 - (rows.start + rows.stop) / 2) * unit / apart + 0.1
+            along = (cols.start + cols.stop) / 2 / size - 0.5
+            if 0.45 < tall < 1.7 and 0.2 < wide < 1.1 and abs(at) < 0.8 and abs(along) < 0.27:
+                best = max(best, (int((piece == k).sum()), k))
+        if not best[0]:
+            return
+        ear = ndimage.binary_closing(np.pad(piece == best[1], 20), iterations=12)[20:-20, 20:-20]
+        ear = ndimage.binary_fill_holes(ear)
+        whole = view.seen(yaw, centre, unit, size, size)[ear]
+        if (label[view.faces[whole, 0]] == main).mean() < EAR_BARE:
+            return
+        self.deep, self.head = deep, head
+        self.soft = ndimage.gaussian_filter(deep, 0.05 * apart / unit)
+        # Its outline about the middle, as a length for every five degrees.
+        rows, cols = np.nonzero(ear)
+        self.middle = self.corner + np.array([cols.mean() + 0.5, -rows.mean() - 0.5]) * unit
+        self.angles = np.radians(np.arange(0, 360, 5))
+        ray = np.c_[np.cos(self.angles), np.sin(self.angles)]
+        steps = np.arange(1.0, 0.0, -0.01) * 1.5 * apart
+        on = self._read(ear.astype(float), self.middle + steps[:, None, None] * ray) > 0.5
+        if not on.any(axis=0).all():
+            return
+        self.outline = ndimage.gaussian_filter1d(steps[on.argmax(axis=0)], 1.5, mode="wrap")
+
+    def _read(self, picture, at):
+        """``picture`` at places across/up."""
+        import numpy as np
+        from scipy import ndimage
+        col = (at[..., 0] - self.corner[0]) / self.unit - 0.5
+        row = (self.corner[1] - at[..., 1]) / self.unit - 0.5
+        return ndimage.map_coordinates(picture, np.stack([row, col]), order=1, mode="nearest")
+
+    def lay(self, sides: int, inner, margin: float = 0.07):
+        """(points, triangles) - a ring on the head round the ear, one where its back
+        meets the head, the rim, rings into the bowl, and the bowl's floor. The first
+        ``sides`` points are the ring on the head."""
+        import numpy as np
+        apart = self.apart
+        far = np.r_[self.outline, self.outline[:1]]
+        turn = np.r_[self.angles, 2 * np.pi]
+        edge = far[:, None] * np.c_[np.cos(turn), np.sin(turn)]
+        along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(edge, axis=0), axis=1))]
+        fine = np.linspace(0, 2 * np.pi, 361)[:-1]
+        true = np.interp(fine, turn, far)
+        best = None
+        for start in np.arange(0, 1, 0.1):
+            angle = np.sort(np.interp((np.arange(sides) + start) / sides * along[-1], along, turn))
+            ray = np.c_[np.cos(angle), np.sin(angle)]
+            length = np.interp(angle, turn, far)
+            # Nearly as large as the ear, though drawn with straight sides; of the
+            # ways round, the one that leaves the outline least.
+            length = length * (_shoelace(edge[:-1]) / _shoelace(length[:, None] * ray)) ** 0.35
+            a, b = length[:, None] * ray, np.roll(length[:, None] * ray, -1, axis=0)
+            which = (np.searchsorted(angle, fine, side="right") - 1) % sides
+            look = np.c_[np.cos(fine), np.sin(fine)]
+            step = b[which] - a[which]
+            drawn = ((a[which, 0] * step[:, 1] - a[which, 1] * step[:, 0])
+                     / (look[:, 0] * step[:, 1] - look[:, 1] * step[:, 0]))
+            off = float(np.abs(drawn - true).mean())
+            if best is None or off < best[0]:
+                best = off, ray, length
+        _, ray, length = best
+
+        def places(reach):
+            return self.middle + reach[:, None] * ray
+
+        rim = np.max([self._read(self.deep, places(share * length)) for share in (.80, .85, .90, .95)], axis=0)
+        off = (rim - self._read(self.head, places(length))) / apart
+        ground = length + margin * apart
+        # Behind the ear the head goes on under it; in front the ear runs into the cheek.
+        root = np.where(off > 0.1, length * (1 - np.clip(0.9 * off, 0, 0.3)), length + 0.4 * margin * apart)
+        rings = [(ground, self._read(self.deep, places(ground))),
+                 (root, np.where(off > 0.1, self._read(self.head, places(root)) + 0.02 * apart,
+                                 self._read(self.deep, places(root)))),
+                 (0.97 * length, rim)]
+        rings += [(share * length, self._read(self.soft, places(share * length))) for share in inner]
+        flat = np.concatenate([places(reach) for reach, _ in rings])
+        depth = np.concatenate([d for _, d in rings])
+        points = flat[:, :1] * self.right + depth[:, None] * self.front
+        points[:, 1] += flat[:, 1]
+        triangles = _skin(len(rings), sides, points)
+        # The floor in strips across, not a fan from one corner.
+        top, low, high = (len(rings) - 1) * sides, 0, sides - 1
+        while high - low > 1:
+            triangles.append((top + low, top + low + 1, top + high))
+            low += 1
+            if high - low > 1:
+                triangles.append((top + low, top + high - 1, top + high))
+                high -= 1
+        triangles = np.array(triangles)
+        # Seen from the side, the bowl faces the viewer.
+        last = points[triangles[-1]]
+        if np.cross(last[1] - last[0], last[2] - last[0]) @ self.front < 0:
+            triangles = triangles[:, ::-1]
+        return points, triangles
+
+
 def _cut_face(positions, faces, points, layout_faces, rim, apart: float):
     """The face cut out of the mesh along the rim, and the hole's edge moved onto
     the rim's points: (positions, faces, the rim's vertices, triangles taken out)
@@ -1904,7 +2250,7 @@ def _cut_face(positions, faces, points, layout_faces, rim, apart: float):
 # ---------------------------------------------------------------------------
 
 class Parts:
-    """The face and hands of one model, found once; reduce() makes the
+    """The face, hands and limbs of one model, found once; reduce() makes the
     game mesh at a budget with them rebuilt."""
 
     def __init__(self, simplify, reduce_even: Callable, reduce_weighted: Callable,
@@ -1924,7 +2270,7 @@ class Parts:
             # A light model's triangles are larger than the rings' sides: each is
             # split in four, on the same surface, so that a cut can follow a ring.
             self.near, self.near_faces = _split(self.near, self.near_faces)
-        self.hands, self.face = [], None
+        self.hands, self.face, self.limbs = [], None, []
         self.outside = None
         self.why = ""                          # why reduce() gave None
         used = np.unique(self.near_faces)
@@ -1977,6 +2323,14 @@ class Parts:
             digits, _ = _digits(self.near, self.near_faces, graph, label, height, end, 0.12)
             if 3 <= len(digits) <= 6:
                 self.hands.append(digits)
+                self.limbs.append(_Limb(self.near, self.near_faces, graph, end, height, True))
+        if len(self.hands) == 2 and len(feet) == 2:
+            self.limbs += [_Limb(self.near, self.near_faces, graph, end, height, False) for end in feet]
+        # Two arms are as long as each other, though one that rests against the chest
+        # was not traced as far: their elbows are at the same place.
+        for pair in ([limb for limb in self.limbs if limb.arm is arm] for arm in (True, False)):
+            for limb in pair:
+                limb.other = max(other.top for other in pair)
         return len(ends) >= 3
 
     def _find_the_face(self, body: bool) -> None:
@@ -2064,7 +2418,8 @@ class Parts:
             return None
         self.why = "none of the parts could be cut out cleanly"
         points, faces = self.near, self.near_faces
-        rings, made = [], {"face": 0, "eyes": 0, "fingers": 0, "triangles": 0}
+        loops = []                                      # the edges cut so far, each once round
+        rings, made = [], {"face": 0, "eyes": 0, "ears": 0, "fingers": 0, "joints": 0, "triangles": 0}
         # The rim a little further in, then a simpler layout, where the skin cannot
         # be cut along the first (a lash's slit, a seam in the way).
         sizes = [] if kind is None else [kind] + [k for k in (_level(FACES, triangles, simpler + 1),)
@@ -2072,9 +2427,10 @@ class Parts:
         for size, inset in ((k, i) for k in sizes for i in (1.0, 0.93, 0.86)):
             laid = self.face.lay(*size, inset, _level(EYEBALLS, triangles, simpler))
             cut = None if laid is None else _cut_face(points, faces, *laid[:3], self.face.apart)
-            if cut is None or not _open_ring(cut[1], [cut[2]]):
+            if cut is None or not _open_ring(cut[1], loops + [cut[2]]):
                 continue
             points, faces, ring, _ = cut
+            loops.append(ring)
             layout_points, layout_faces, rim, balls = laid
             order = np.r_[rim, np.setdiff1d(np.arange(len(layout_points)), rim)]
             number = np.empty(len(order), np.int64)
@@ -2088,6 +2444,43 @@ class Parts:
                     rings.append((np.zeros(0, np.int64), ball[0], ball[1]))
                     made["eyes"] += 1
             break
+        for ear in self.face.ears if self.face and triangles <= EARS[-1][0] else ():
+            for less, margin in ((0, .07), (0, .04), (1, .07), (0, .11)):
+                form, form_faces = ear.lay(*_level(EARS, triangles, simpler + less), margin)
+                count = _level(EARS, triangles, simpler + less)[0]
+                cut = _cut_face(points, faces, form, form_faces, np.arange(count), self.face.apart)
+                if cut is None or not _open_ring(cut[1], loops + [cut[2]]):
+                    continue
+                points, faces, ring, _ = cut
+                loops.append(ring)
+                rings.append((ring, form, form_faces))
+                made["ears"] += 1
+                break
+        loose = set()                                   # what is fitted with the rest
+        arm, leg, bend, end = _level(JOINTS, triangles, simpler)
+        for which, middle, half, limb in ((*joint, limb) for limb in self.limbs for joint in limb.joints()):
+            hinge = which in ("elbow", "knee")
+            # The last ring before the trunk may run into it: a little further out, then.
+            for less in ((0.0,) if hinge else (0.0, 0.01, 0.02, 0.03)):
+                band = limb.band(middle - less, half, arm if limb.arm else leg, bend if hinge else end)
+                if band is not None:
+                    break
+            if band is None:
+                continue
+            planes = []
+            for centre, way, _, ring in band[2:]:
+                reach = 2.2 * float(np.linalg.norm(ring - centre, axis=1).max())
+                among = np.flatnonzero(np.linalg.norm(points[faces].mean(axis=1) - centre, axis=1) < reach)
+                section = _nearest_section(points, faces, among, centre, way)
+                planes.append(section and (centre, way, section, ring))
+            cut = None if None in planes else _cut_out(points, faces, *planes)
+            if cut is None or not _open_ring(cut[1], loops + [*cut[2:]]):
+                continue
+            points, faces = cut[:2]
+            loops += cut[2:]
+            loose.add(len(rings))
+            rings.append((np.concatenate(cut[2:]), band[0], band[1]))
+            made["joints"] += 1
         for choices in forms:
             for form, form_faces, (centre, axis) in choices:
                 count = _first_ring(form, centre, axis)
@@ -2097,9 +2490,10 @@ class Parts:
                 section = _nearest_section(points, faces, among, centre, axis)
                 cut = None if section is None else _cut_off(points, faces, centre, axis, section,
                                                             form[:count])
-                if cut is None or not _open_ring(cut[1], [part[0] for part in rings if len(part[0])] + [cut[2]]):
+                if cut is None or not _open_ring(cut[1], loops + [cut[2]]):
                     continue
                 points, faces, ring = cut
+                loops.append(ring)
                 rings.append((ring, form, form_faces))
                 made["fingers"] += 1
                 break
@@ -2133,7 +2527,7 @@ class Parts:
         every, triangles_ = [points], [faces]
         total = len(points)
         still = [np.zeros(0, np.int64)]
-        for ring, form, form_faces in rings:
+        for part, (ring, form, form_faces) in enumerate(rings):
             count = len(ring)
             same = np.zeros(0, np.int64)                    # an eyeball meets nothing
             if count:
@@ -2141,7 +2535,8 @@ class Parts:
                 if gap.max() > 0:
                     return None
             number = np.r_[same, total + np.arange(len(form) - count)]
-            still.append(number[count:])
+            if part not in loose:
+                still.append(number[count:])
             every.append(form[count:])
             triangles_.append(number[form_faces])
             total += len(form) - count
@@ -2175,7 +2570,11 @@ def describe(made: Optional[dict]) -> str:
         parts.append(f"the face ({made['face']:,} triangles, loops round the eyes and mouth)")
     if made["eyes"]:
         parts.append("both eyeballs" if made["eyes"] == 2 else "one eyeball")
+    if made["ears"]:
+        parts.append("both ears" if made["ears"] == 2 else "one ear")
     if made["fingers"]:
         parts.append(f"{made['fingers']} fingers (rings along each)")
+    if made["joints"]:
+        parts.append(f"{made['joints']} of the elbows, knees, shoulders and hips (rings to bend at)")
     return ("rebuilt over the sculpt instead of reduced: " + ", ".join(parts)
             + f" - {made['triangles']:,} triangles in all")

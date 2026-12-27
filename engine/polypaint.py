@@ -4218,7 +4218,7 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
     texture out mirrored and/or with a strip of its own for the eyes;
     ``body_textures`` 2 gives the lower body a texture of its own. Each is
     another material (T_<name>_Face/_Eyes/_Lower_BaseColor.png). ``rebuild``
-    builds a character's face and hands afresh over the sculpt
+    builds a character's face, hands and joints afresh over the sculpt
     (engine/retopo.py) instead of reducing them, where they are found and there
     is no head budget."""
     import numpy as np
@@ -4335,7 +4335,7 @@ def _bake_one(source: Path, out_dir: Optional[Path] = None, triangles: int = DEF
         neck = first_neck
         rebuilt = None
         if rebuild and neck is None and len(weld_faces) > ask:
-            # A character's face and hands built afresh; the rest reduced
+            # A character's face, hands and joints built afresh; the rest reduced
             # to meet them. None: nothing found, or it did not fit together.
             if limbs is None:
                 limbs = retopo.Parts(simplify, _reduce, _reduce_weighted, _complexity,
@@ -4998,7 +4998,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--no-face-texture", action="store_false", dest="face_texture",
                         help="one texture for the whole model")
     parser.add_argument("--no-rebuild", action="store_false", dest="rebuild", default=None,
-                        help="reduce a character's face and hands like the rest of it")
+                        help="reduce a character's face, hands and joints like the rest of it")
     args = parser.parse_args(argv)
     try:
         settings = resolve_settings(args.preset, args.triangles, args.texture,

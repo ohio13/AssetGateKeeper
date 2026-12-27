@@ -1609,7 +1609,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --bake: keep every small part as geometry")
     parser.add_argument("--bake-no-rebuild", action="store_false", dest="bake_rebuild",
                         default=None,
-                        help="with --bake: reduce a character's face and hands like "
+                        help="with --bake: reduce a character's face, hands and joints like "
                              "the rest of it, instead of building them afresh (rings along the "
                              "fingers, loops round the eyes and mouth)")
     parser.add_argument("--bake-skip-materials", default=None, metavar="NAMES",

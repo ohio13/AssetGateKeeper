@@ -162,6 +162,20 @@ def head(cell: float = 0.0015, speaking: bool = False, sockets: bool = False):
                    np.array([-.1, 1.55, -.12]), np.array([.1, 1.82, .13]), cell)
 
 
+def head_with_ears(cell: float = 0.0015):
+    """The head with ears that stand out: 64 mm tall, 20 mm off the head, a bowl
+    in each and room behind them."""
+    import numpy as np
+
+    def field(p):
+        q = np.stack([np.abs(p[..., 0]), p[..., 1], p[..., 2]], axis=-1)
+        d = _blend(head_field(p), _egg(q, (.079, 1.682, -.004), (.010, .022, .008)), .004)
+        d = np.minimum(d, _egg(q, (.089, 1.682, -.014), (.0065, .032, .020)))
+        d = _carve(d, _egg(q, (.099, 1.684, -.012), (.0085, .020, .011)), .002)
+        return np.maximum(d, 1.56 - p[..., 1])
+    return surface(field, np.array([-.115, 1.55, -.12]), np.array([.115, 1.82, .13]), cell)
+
+
 def head_with_eyeballs(cell: float = 0.0015):
     """The head with hollow sockets and two eyeballs that are pieces of their own:
     (points, triangles, how many of the triangles are the head's)."""
