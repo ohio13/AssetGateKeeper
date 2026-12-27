@@ -138,6 +138,8 @@ func _on_result(result: Dictionary) -> void:
 		"passed":
 			for warning in result.warnings:
 				push_warning("%s%s note: %s" % [TAG, result.path, warning])
+		"skipped":
+			pass          # left out on purpose; the summary line counts them
 		_:
 			# One line per distinct reason and batch: a missing Python would
 			# otherwise print the same warning for every file in the project.
@@ -156,7 +158,9 @@ static func failure_message(result: Dictionary) -> String:
 func _on_batch_finished(summary: Dictionary) -> void:
 	if _dock == null:
 		return
-	var text := "%d checked: %d passed, %d failed" % [summary.done, summary.passed, summary.failed]
+	var text := "%d checked: %d passed, %d failed" % [summary.done - summary.skipped, summary.passed, summary.failed]
+	if summary.skipped > 0:
+		text += ", %d left out" % summary.skipped
 	if summary.not_checked > 0:
 		text += ", %d NOT checked" % summary.not_checked
 	_dock.set_status(text)

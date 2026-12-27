@@ -393,6 +393,18 @@ class Reporter:
             LOG.warning("%s more asset file(s) in subfolders were not checked (--no-recursive); "
                         "leave it out to check them", f"{below:,}+" if below >= 1000 else f"{below:,}")
 
+    def left_out(self, path: Path, why: str) -> None:
+        """One file asked for by name that the project leaves out: said in the log,
+        and in --json as a line of its own, status SKIPPED. Without that line an
+        engine's plug-in could not tell "left out" from "the gate broke"."""
+        LOG.info("%s not checked: %s", path.name, why)
+        if self.json_mode:
+            with self._lock:
+                print(json.dumps({"file": str(path), "name": path.name, "passed": True, "status": "SKIPPED",
+                                  "metric": "", "problems": [], "modifications": [],
+                                  "warnings": [], "stats": {}, "problem_rules": [], "warning_rules": [],
+                                  "skipped": why}), flush=True)
+
     def close(self, timeout: Optional[float] = None) -> None:
         """Flush pending telemetry and toasts. Bounded, and a no-op when off."""
         if self.telemetry is not None:
@@ -412,7 +424,7 @@ def skipped_files(files: Iterable[Path], exclude: Sequence[str] = (), scope=None
     expect to be checked. Reference images saved as .jfif used to be ignored
     without a word, so a folder looked checked when half of it was not."""
     unsupported: dict[str, int] = {}
-    excluded = ignored = outside = 0
+    excluded = ignored = outside = previews = 0
     for path in files:
         name = path.name
         if (name.startswith(IGNORED_PREFIXES) or name.startswith(".")
@@ -427,6 +439,9 @@ def skipped_files(files: Iterable[Path], exclude: Sequence[str] = (), scope=None
         if why == "outside":
             outside += 1
             continue
+        if why == "preview":
+            previews += 1
+            continue
         suffix = path.suffix.lower()
         if suffix in COMPANION_SUFFIXES:
             continue                    # read with the model it belongs to
@@ -437,9 +452,9 @@ def skipped_files(files: Iterable[Path], exclude: Sequence[str] = (), scope=None
             excluded += 1
     ordered = dict(sorted(unsupported.items(), key=lambda item: (-item[1], item[0])))
     folders = len(getattr(scope, "pruned_folders", ()) or ())
-    return {"total": sum(ordered.values()) + excluded + ignored + outside, "unsupported": ordered,
+    return {"total": sum(ordered.values()) + excluded + ignored + outside + previews, "unsupported": ordered,
             "excluded": excluded, "ignored": ignored, "outside": outside,
-            "ignored_folders": folders}
+            "previews": previews, "ignored_folders": folders}
 
 
 def describe_skipped(skipped: dict, limit: int = 5) -> str:
@@ -460,6 +475,8 @@ def describe_skipped(skipped: dict, limit: int = 5) -> str:
         pieces.append(f"{skipped['outside']} outside [filters] include")
     if skipped.get("ignored"):
         pieces.append(f"{skipped['ignored']} by .agkignore")
+    if skipped.get("previews"):
+        pieces.append(f"{skipped['previews']} TextureGenerator preview{'s' if skipped['previews'] != 1 else ''}")
     line = f"{skipped.get('total', 0)} file(s) skipped: " + "; ".join(pieces)
     if skipped.get("ignored_folders"):
         count = skipped["ignored_folders"]

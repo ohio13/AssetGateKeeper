@@ -223,11 +223,13 @@ static class Harness
         {
             new GateResult { FullPath = "C:\\Proj\\Assets\\A.fbx" }, new GateResult { FullPath = "C:\\Proj\\Assets\\b.png" },
             new GateResult { FullPath = "C:\\Proj\\Assets\\gone.fbx" }, new GateResult { FullPath = "C:\\Proj\\Assets\\none.obj" },
+            new GateResult { FullPath = "C:\\Proj\\Assets\\ref.png" },
         };
         string cannedOut =
             "{\"file\": \"c:/proj/assets/B.PNG\", \"name\": \"B.PNG\", \"passed\": false, \"status\": \"FAILED\", \"metric\": \"\", \"problems\": [\"too big\"], \"warnings\": []}\n"
             + "{\"file\": \"C:\\\\PROJ\\\\Assets\\\\a.fbx\", \"name\": \"a.fbx\", \"passed\": true, \"status\": \"PASSED\", \"metric\": \"12 tris\", \"problems\": [], \"warnings\": []}\n"
             + "{\"file\": \"C:\\\\Proj\\\\Assets\\\\gone.fbx\", \"name\": \"gone.fbx\", \"passed\": false, \"status\": \"ERROR\", \"metric\": \"\", \"problems\": [\"not found\"], \"warnings\": []}\n"
+            + "{\"file\": \"C:\\\\Proj\\\\Assets\\\\ref.png\", \"name\": \"ref.png\", \"passed\": true, \"status\": \"SKIPPED\", \"metric\": \"\", \"problems\": [], \"warnings\": [], \"skipped\": \"an .agkignore leaves it out\"}\n"
             + "{\"summary\": {\"total\": 3, \"passed\": 1, \"failed\": 2, \"totals_failed\": []}}\n";
         GateRunner.ParseBatch(canned, cannedOut, "12:00:00 rules   C:\\Proj\\rules.toml\n", 1, true);
         Result["parse_windows"] = canned.Select(Describe).ToList();

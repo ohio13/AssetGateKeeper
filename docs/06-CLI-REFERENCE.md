@@ -100,6 +100,7 @@ Measured on a 2-core Linux machine, 50 small files (25 64 px PNGs, 25
 | `--preset NAME` | apply a shipped budget (`--list-presets`); numbers only |
 | `--compare-to OLD` | say what changed in one asset since `OLD`: an older file, or a Git revision (`HEAD`, a tag, a commit). `--json` for a script. Nothing is written |
 | `--targets NAMES` | check against several platforms in one run (`ps5,switch2,quest3`); each finding names the platforms it is too much for |
+| `--godot-strict` | fail textures whose Godot import settings only the open editor puts right: no mip maps, no video memory compression, a normal map not marked as one. For games built from the command line ([05](05-RULES-REFERENCE.md)) |
 | `--platform NAME` | select a `[platforms.NAME]` table from the rules file |
 | `--triangles N` | override `mesh.max_triangles` |
 | `--max-materials N` | override `mesh.max_material_slots` |
@@ -168,7 +169,10 @@ keys: `file` (the full path), `name`, `passed`, `status`, `metric`, `problems`,
 asset) `stats` (the numbers behind the metric), and `problem_rules` and `warning_rules`
 (the rule behind each problem and each warning, in the same order, by the name
 `[severity]` uses; `""` for none). `status` is `PASSED`, `FAILED`, `HEALED` or
-`ERROR`; `problems` is empty for a pass. A `--once` run over a folder or
+`ERROR`; `problems` is empty for a pass. A file named on the command line that the
+project leaves out (an `.agkignore`, `[filters] include`, a TextureGenerator preview)
+gets a line with the status `SKIPPED`, `passed` true and the reason in `skipped`; it
+is in no summary. A `--once` run over a folder or
 [several files](#several-files-in-one-run) ends with one more line (one file
 alone has none), `{"summary": {"total", "passed", "failed", "failed_by_rule", "noted_by_rule", "skipped",
 "totals_failed"}}`, where the two `_by_rule` maps count the assets each rule failed or noted,

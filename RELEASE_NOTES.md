@@ -38,6 +38,21 @@
   back with its old time, kept its earlier verdict: a file that `--heal` had just
   repaired could still be reported as failing. The file's size and number count as
   well now, and a repair forgets what was read before it.
+* **Godot games built from the command line: `--godot-strict`.** Godot imports textures
+  uncompressed and without mip maps, and mends that the first time its editor draws them
+  in 3D. The gate allows for it. A `--headless` build never draws anything, so there the
+  textures stay as they are: 3 MB instead of 0.7 for one 1024 x 1024 map. The switch (or
+  `[severity] godot_strict = "fail"`) fails them and says which settings to change. Off by default.
+* **TextureGenerator's files are recognised.** Its `_Macro`, `_Detail`, `_DetailNormal` and
+  `_DetailMask` maps are known names in every engine's convention, and its preview pictures
+  and test models are left out of a scan and counted, instead of failing the size
+  limit. `[filters] previews = true` checks them. Unity's `_MaskMap` of a material without
+  metal is no longer said to hold a copied channel.
+* **Unity and Godot: a file the project leaves out is no longer "NOT checked".** One ignored by an
+  `.agkignore` was listed in the Godot dock and warned about in Unity's Console, and the
+  Unreal import refused it, as if the gate had broken. With `--json` the gate now prints
+  a line for it, status `SKIPPED`.
+* **The Godot add-on is tested in Godot 4.8** as well as 4.2.2, on every change.
 
 # v0.1.0-alpha.2 (24 Dec 2026)
 

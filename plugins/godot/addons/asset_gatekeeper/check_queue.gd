@@ -17,7 +17,7 @@ var _stamps := {}               # res:// path -> modified time when last checked
 var _thread: Thread = null
 var _running := false
 var _stopping := false
-var _batch := {"total": 0, "done": 0, "passed": 0, "failed": 0, "not_checked": 0, "manual": false}
+var _batch := {"total": 0, "done": 0, "passed": 0, "failed": 0, "skipped": 0, "not_checked": 0, "manual": false}
 
 
 ## Queue res:// (or absolute) paths. force: check even if unchanged since the last check.
@@ -26,7 +26,7 @@ func enqueue(paths, runner, force := false, manual := false) -> int:
 	var added := 0
 	_mutex.lock()
 	if _batch.done >= _batch.total:
-		_batch = {"total": 0, "done": 0, "passed": 0, "failed": 0, "not_checked": 0, "manual": false}
+		_batch = {"total": 0, "done": 0, "passed": 0, "failed": 0, "skipped": 0, "not_checked": 0, "manual": false}
 	for raw in paths:
 		var path := str(raw)
 		if not GateRunner.is_gated(path) or _queued.has(path):
@@ -117,6 +117,8 @@ func _deliver(result: Dictionary) -> void:
 			_batch.passed += 1
 		"failed":
 			_batch.failed += 1
+		"skipped":
+			_batch.skipped += 1
 		_:
 			_batch.not_checked += 1
 	var finished: bool = _batch.done >= _batch.total and _pending.is_empty()

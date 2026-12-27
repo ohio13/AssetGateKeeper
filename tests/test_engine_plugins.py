@@ -183,6 +183,14 @@ if wanted("contract"):
     expect("a file that is not there: exit 2 and no verdict line (the plug-ins report NOT checked)",
            completed.returncode == 2 and verdict is None, (completed.returncode, completed.stdout[-200:]))
 
+    (contract / ".agkignore").write_text("reference_*\n", encoding="utf-8")
+    write_png(contract / "reference_photo.png", 100, 60)
+    completed, verdict = gate_like_plugins(contract / "reference_photo.png")
+    expect("a file the project leaves out: a SKIPPED line, so nobody takes it for a gate that broke",
+           completed.returncode == 0 and verdict is not None and verdict["status"] == "SKIPPED"
+           and verdict["passed"] is True and verdict["skipped"] == "an .agkignore leaves it out"
+           and "reference_photo.png not checked:" in completed.stderr, (completed.stdout, completed.stderr[-300:]))
+
     # A batch, as both plug-ins now run an import: several files, one process.
     batch = [contract / name for name in ("good.fbx", "heavy.fbx", "gone.fbx", "brick_Albedo.png", "odd.png")]
     completed = subprocess.run([sys.executable, str(ROOT / "asset_gatekeeper.py"), *map(str, batch),
@@ -392,13 +400,15 @@ if wanted("unity"):
                    result["plan_mixed"])
             parsed = result["parse_windows"]
             expect("verdicts find their file by path: Windows case and separators do not matter, order neither",
-                   [item["outcome"] for item in parsed] == ["Passed", "Failed", "Failed", "NotChecked"]
+                   [item["outcome"] for item in parsed] == ["Passed", "Failed", "Failed", "NotChecked", "Skipped"]
                    and parsed[1]["problems"] == ["too big"], parsed)
             expect("... the gate's ERROR line for a missing file is a failure with its reason",
                    parsed[2]["status"] == "ERROR" and parsed[2]["problems"] == ["not found"], parsed[2])
             expect("... and a file without a line is NOT checked, quoting the gate's last line",
                    parsed[3]["reason"].startswith("the gate gave no verdict (exit 1): ")
                    and "rules.toml" in parsed[3]["reason"], parsed[3])
+            expect("... and one the project leaves out is Skipped, with the reason",
+                   parsed[4]["reason"] == "an .agkignore leaves it out", parsed[4])
             direct = result["direct_batch"]
             expect("the real gate on a batch: pass, fail, the missing file as ERROR, pass",
                    [(item["outcome"], item["status"]) for item in direct]
@@ -458,6 +468,9 @@ if wanted("godot"):
         write_png(project / "textures" / "odd_Albedo.png", 100, 60)
         write_png(project / "addons" / "asset_gatekeeper" / "icon.png", 100, 60)
         (project / "notes.txt").write_text("not an asset\n", encoding="utf-8")
+        # Left out by the project: neither a pass nor "NOT checked".
+        (project / "textures" / ".agkignore").write_text("reference_*\n", encoding="utf-8")
+        write_png(project / "textures" / "reference_photo.png", 100, 60)
         (project / "rules.toml").write_text("[mesh]\nmax_triangles = 100\n", encoding="utf-8")
         # A second rules.toml, nearer the textures: they are checked in a run of their own.
         (project / "textures" / "rules.toml").write_text('[texture]\nmax_edge = 2048\n[severity]\nnaming = "fail"\npower_of_two = "fail"\n',
@@ -558,6 +571,11 @@ if wanted("godot"):
                    result["plan_mixed"] == [{"rules": f"{full}/rules.toml", "indexes": [0, 2]},
                                             {"rules": f"{full}/textures/rules.toml", "indexes": [1]}],
                    result["plan_mixed"])
+            left_out = result["left_out"]
+            expect("a file the project leaves out is skipped, with the reason, and the dock drops its row",
+                   (left_out["outcome"], left_out["status"], left_out["reason"])
+                   == ("skipped", "SKIPPED", "an .agkignore leaves it out")
+                   and "res://textures/reference_photo.png" not in result["dock_after_three"], left_out)
             parsed = result["parse_windows"]
             expect("verdicts find their file by path: Windows case and separators do not matter, order neither",
                    [item["outcome"] for item in parsed] == ["passed", "failed", "failed", "not_checked"]
@@ -586,7 +604,37 @@ if wanted("godot"):
                output[-2000:])
         expect("... the odd texture's too, and the batch summary counts both",
                "AssetGatekeeper: res://textures/odd_Albedo.png FAILED" in output
-               and "[AssetGatekeeper] 4 checked: 2 passed, 2 failed" in output, output[-2000:])
+               and "[AssetGatekeeper] 4 checked: 2 passed, 2 failed, 1 left out" in output
+               and "NOT checked" not in output, output[-2000:])
+
+        # What Godot itself does with a texture when there is no window: the reason
+        # for [severity] godot_strict. If a later Godot mends this, the rule is wrong.
+        unattended = WORK / "godot_unattended"
+        for name in ("wall_BaseColor.png", "wall_Normal.png"):
+            write_png(unattended / name, 512, 512)
+        for defaults, wanted in (("", ("0", "false")),
+                                 ('\n[importer_defaults]\n\ntexture={\n"compress/mode": 2,\n"mipmaps/generate": true\n}\n',
+                                  ("2", "true"))):
+            for old in unattended.glob("*.import"):
+                old.unlink()
+            (unattended / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="t"\n' + defaults,
+                                                       encoding="utf-8")
+            command = [sys.executable, str(ROOT / "asset_gatekeeper.py"), str(unattended), "--once", "--json", "--godot-strict"]
+            before = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            subprocess.run([godot, "--headless", "--editor", "--path", str(unattended), "--quit-after", "600"],
+                           capture_output=True, timeout=600)
+            wrote = [dict(line.split("=", 1) for line in Path(f"{unattended / name}.import").read_text("utf-8").splitlines()
+                          if "=" in line) for name in ("wall_BaseColor.png", "wall_Normal.png")
+                     if Path(f"{unattended / name}.import").is_file()]
+            expect(f"Godot without a window writes compress/mode={wanted[0]}, mipmaps={wanted[1]} and leaves the normal map "
+                   "on Detect" + (" (its Import Defaults)" if defaults else ""),
+                   len(wrote) == 2 and all((item["compress/mode"], item["mipmaps/generate"], item["compress/normal_map"])
+                                           == (*wanted, "0") for item in wrote), wrote)
+            after = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            outcome = [[(row["name"], row["passed"]) for row in map(json.loads, run.stdout.splitlines()) if "problems" in row]
+                       for run in (before, after)]
+            expect("... and --godot-strict says the same before that import as after it",
+                   outcome[0] == outcome[1] == [("wall_BaseColor.png", bool(defaults)), ("wall_Normal.png", False)], outcome)
 
 print("FAILURES:", failures if failures else "none")
 raise SystemExit(1 if failures else 0)

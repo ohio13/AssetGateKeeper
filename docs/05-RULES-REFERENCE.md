@@ -104,6 +104,31 @@ Invert Y) is expected the other way round. The Unreal plug-in asks the same of a
 texture's compression and sRGB settings, and gives a mesh with Nanite switched on the
 Nanite budget.
 
+**Godot built from the command line (`godot_strict`).** Godot imports every texture
+for 2D: uncompressed, no mip maps. The first time the editor *draws* one on a 3D
+surface it puts that right by itself (Detect 3D) and rewrites the `.import` file. The
+gate allows for this, so such a texture passes. A build made with `--headless` has no
+window: nothing is drawn, nothing is put right, whether or not a scene uses the
+texture (tried in Godot 4.2.2 and 4.8). A 1024 x 1024 map then takes 3 MB of video
+memory instead of 0.7 and shimmers at a distance. For such builds:
+
+```
+asset-gatekeeper <project> --once --godot-strict
+```
+
+or, for everybody, `[severity] godot_strict = "fail"` (or `"warn"`) in `rules.toml`.
+Keep it to the build machine if artists check on import: a new texture is only right
+after they have used it once. It looks at surface maps, by name, of 256 pixels and up:
+
+* Detect 3D still on, with no video memory compression or no mip maps;
+* a normal map still on *Detect*, which is then compressed like a colour;
+* no `.import` file yet, in a Godot project whose **Project Settings > Import Defaults**
+  would give a new texture those settings.
+
+To mend one: open the project, look at a scene that uses it, and commit the `.import`
+file; or set it in the Import dock. A texture meant to stay as it is (pixel art, 2D):
+turn its **Detect 3D** off. That counts as your choice, and is at most a note.
+
 **What the material says (23 Dec 2026).** A model's own materials are read as well
 (glTF and GLB, FBX, and an OBJ's `.mtl`), so a texture packed inside the file, or one
 whose name says nothing (`image_3.png`), is judged by the slot it is plugged into:
@@ -154,6 +179,7 @@ flipped_faces = "fail"
 | `texture_slots` | warn | an image whose name says one kind of map in a slot of the material that needs another (`Rock_Normal` as base colour) |
 | `transparency` | warn | a glTF material set to blend though nothing in it is see-through: it is sorted and overdrawn for nothing |
 | `import_settings` | warn | Unity or Godot will import the file wrongly (below); in the Unreal editor, the texture's compression and sRGB settings |
+| `godot_strict` | off | Godot import settings that only the open editor puts right, for games built from the command line (above). `--godot-strict` sets it to fail |
 | `nanite` | warn | something Nanite cannot draw, on a mesh with `[mesh] nanite` |
 | `gltf_validator` | fail | errors from Khronos' glTF validator, with `[mesh] gltf_validator` |
 | `broken_vertices` | fail | a corner that is not a number (NaN or infinity) |
@@ -177,7 +203,7 @@ read from FBX, glTF, OBJ, USD and the other mesh formats; what a format cannot c
 
 Naming conventions differ between studios and tools, so you can describe yours
 instead of adopting ours. Without a `[naming]` table, textures must end in one of
-the `[texture] suffixes` (40 common map names by default) and meshes follow
+the `[texture] suffixes` (44 common map names by default) and meshes follow
 `[mesh] name_prefixes` (off by default).
 
 ```toml
@@ -192,7 +218,7 @@ mesh_pattern = "^GEO_[a-z0-9_]+$"
 
 | Preset | Textures | Meshes |
 |---|---|---|
-| `default` | end in a common map name (`_Albedo`, `_BaseColor`, `_Normal`, `_ORM`, `_MaskMap`, Poly Haven's `_diff` `_nor` `_rough` `_arm`, ... 40 in all) | any name |
+| `default` | end in a common map name (`_Albedo`, `_BaseColor`, `_Normal`, `_ORM`, `_MaskMap`, Poly Haven's `_diff` `_nor` `_rough` `_arm`, ... 44 in all) | any name |
 | `unreal` | start `T_`, end `_D` `_N` `_R` `_M` `_A` `_O` `_E` `_BC` `_ORM` `_MRA` ... or a common map name | start `SM_` or `SK_` |
 | `unity` | end `_Albedo` `_BaseMap` `_BaseColorMap` `_MetallicSmoothness` `_MaskMap` ... or a common map name | any name |
 | `gltf` | end `_baseColor` `_metallicRoughness` `_normal` `_occlusion` `_emissive` ... or a common map name | any name |
@@ -201,8 +227,8 @@ mesh_pattern = "^GEO_[a-z0-9_]+$"
 
 The common map names (`_BaseColor`, `_Albedo`, `_Diffuse`, `_Normal`,
 `_Roughness`, `_Metallic`, `_AO`, `_Occlusion`, `_Height`, `_Displacement`,
-`_Bump`, `_Emissive`, `_Opacity`, `_Mask`, `_Specular` and Poly Haven's short
-forms) are accepted by every engine preset: Epic's naming page asks for `T_`
+`_Bump`, `_Emissive`, `_Opacity`, `_Mask`, `_Specular`, `_Macro`, `_Detail`,
+`_DetailNormal`, `_DetailMask` and Poly Haven's short forms) are accepted by every engine preset: Epic's naming page asks for `T_`
 and leaves the map word free, and Unity and Godot name none, so a Substance,
 Quixel or TextureGenerator export is right in all of them. In a project whose
 one engine is Unity, a `_Roughness` or `_ORM` map passes but carries a note:
@@ -313,6 +339,7 @@ narrow that, in the way version control does:
 include = ["MM_*"]                      # only files in a folder (or named) MM_..., at any depth
 exclude = ["preview_*", "*_src4x.png"]  # never these files, wherever they are
 libraries = ["Textures/Library"]        # --audit: unused textures here are not orphans
+previews = false                        # true: check TextureGenerator's preview pictures too
 ```
 
 * **`include`**: patterns relative to the scanned folder. When there are any, a
@@ -331,6 +358,13 @@ libraries = ["Textures/Library"]        # --audit: unused textures here are not 
   textures orphans, and lists them apart. Same pattern syntax as `include`;
   an empty `.agklibrary` file in a folder does the same, and so does
   `--library GLOB` on the command line. Every file in a library is still checked.
+* **`previews`**: TextureGenerator writes pictures to look at beside its textures
+  (`Preview_Wall_tiling3x3.png`, `Overview_Wall.png`, `Wall_3D_test.jpg`, the test
+  models). They are left out by themselves and counted at the end of a scan ("31
+  TextureGenerator previews"). A picture with such a name is only taken for one when a
+  texture set of the same name is near it, or when it is in a `preview` folder beside a
+  set whose `.json` says TextureGenerator made it; the tiling pictures are known by name
+  alone. `previews = true` checks them all.
 
 Matching ignores letter case, as Git for Windows does.
 

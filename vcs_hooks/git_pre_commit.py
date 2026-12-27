@@ -187,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             for path in batch:
                 lfs = " [LFS]" if is_lfs_tracked(path) else ""
                 verdict = verdicts.get(_key(path))
+                if verdict is not None and verdict.get("status") == "SKIPPED":
+                    if options.verbose:
+                        print(f"AssetGatekeeper: not checked (left out by the project) {path}{lfs}")
+                    continue
                 if verdict is None:
                     # No verdict is fine only when the gate said why: the project's
                     # .agkignore or [filters] include leaves the file out, as a scan

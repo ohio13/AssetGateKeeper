@@ -9,6 +9,11 @@ Read here, never written. Each finding is ``import_settings`` in [severity]. The
 kind of map comes from its name (``_Normal``, ``_ORM``, ``_BaseColor`` ...); a file
 whose name says nothing is only checked for what any texture can get wrong.
 
+:func:`godot_strict_finding` is a rule of its own, ``godot_strict``, off unless a
+project asks. Godot imports every texture for 2D and puts a 3D one right the first
+time the editor draws it (Detect 3D). A build made from the command line has no
+window, so nothing is drawn and nothing is put right (tried in 4.2.2 and 4.8).
+
 Unreal keeps these in the .uasset, which only the editor reads: its plug-in
 (plugins/unreal/agk_validator.py) asks the same questions there.
 
@@ -154,6 +159,105 @@ def _godot_texture(settings: dict, kind: str, edge: int) -> list[str]:
             found.append("Godot makes no mip maps for it, and Detect 3D is off: it shimmers at a distance; "
                          "turn Mipmaps > Generate on")
     return found
+
+
+# - Godot without its editor - #
+
+#: What Godot's texture importer reads and writes a .import for (27 Dec 2026).
+GODOT_IMAGES = frozenset({".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"})
+#: What it gives a texture nobody has set up, in 4.2 to 4.8.
+_GODOT_DEFAULTS = {"compress/mode": "0", "compress/normal_map": "0", "mipmaps/generate": "false",
+                   "detect_3d/compress_to": "1"}
+#: Compress > Mode: smaller in video memory too (VRAM Compressed, Basis Universal).
+_GODOT_COMPRESSED = ("2", "4")
+#: Maps for 3D surfaces that kind_of() has no word for.
+_SURFACE_WORDS = {"macro", "detail", "detailmask", "mask", "opacity",
+                  "specular"}
+
+
+def godot_project(path: Path) -> Optional[Path]:
+    """The Godot project a file is imported in, or None: outside of one, or in a
+    folder a .gdignore keeps Godot out of."""
+    for folder in Path(path).parents:
+        if (folder / ".gdignore").is_file():
+            return None
+        if (folder / "project.godot").is_file():
+            return folder
+    return None
+
+
+def godot_dependencies(path: Path) -> list[Path]:
+    """The files besides its .import that decide how Godot imports ``path``."""
+    project = godot_project(path)
+    if project is None:
+        return []
+    found = [project / "project.godot"]
+    for folder in Path(path).parents:
+        found.append(folder / ".gdignore")
+        if folder == project:
+            break
+    return found
+
+
+def godot_import_defaults(project: Path) -> dict:
+    """What this project gives a new texture: Project Settings > Import Defaults
+    (``[importer_defaults]`` in project.godot) over Godot's own."""
+    settings = dict(_GODOT_DEFAULTS)
+    section = re.search(r"^\[importer_defaults\]\s*$(.*?)(?=^\[\w+\]\s*$|\Z)",
+                        _text(project / "project.godot") or "", re.MULTILINE | re.DOTALL)
+    texture = section and re.search(r"^texture\s*=\s*\{(.*?)^\}", section.group(1), re.MULTILINE | re.DOTALL)
+    if texture:
+        settings.update((name, value.strip()) for name, value in
+                        re.findall(r'^\s*"([\w/]+)"\s*:\s*(.*?),?\s*$', texture.group(1), re.MULTILINE))
+    return settings
+
+
+def godot_strict_finding(path: Path, width: int, height: int) -> str:
+    """What a Godot build with no editor window leaves wrong with a 3D texture, or ''.
+
+    Only what the open editor would have put right. A texture whose Detect 3D is off
+    was set up by somebody: ``import_settings`` has its say about that one."""
+    path = Path(path)
+    kind = kind_of(path)
+    if max(width, height) < SMALL_EDGE or not (kind or _last_word(path) in _SURFACE_WORDS):
+        return ""
+    sidecar = sidecar_paths(path)[1]
+    if sidecar.is_file():
+        settings = godot_settings(path)
+        if settings is None or "compress/mode" not in settings:
+            return ""                      # kept as a file, or imported as something else
+        start = "a Godot build from the command line leaves this texture"
+    else:
+        project = godot_project(path) if path.suffix.lower() in GODOT_IMAGES else None
+        if project is None:
+            return ""
+        settings = godot_import_defaults(project)
+        start = f"no Godot import settings yet ({sidecar.name}): a build from the command line makes this texture"
+    detects = settings.get("detect_3d/compress_to", "1") != "0"
+    compressed = settings.get("compress/mode") in _GODOT_COMPRESSED
+    wrong, mend = [], []
+    if detects and not compressed:
+        wrong.append("uncompressed in video memory")
+        mend.append("Compress > Mode to VRAM Compressed")
+    if detects and settings.get("mipmaps/generate") == "false":
+        wrong.append("without mip maps")
+        mend.append("Mipmaps > Generate to On")
+    if kind == "normal" and settings.get("compress/normal_map", "0") == "0" and (detects or compressed):
+        wrong.append("not packed as a normal map")
+        mend.append("Compress > Normal Map to Enable")
+    if not wrong:
+        return ""
+    return (f"{start} {_listed(wrong)}: Detect 3D only works while the editor draws it; set {_listed(mend)}, "
+            f"and keep the .import file in version control")
+
+
+def _last_word(path: Path) -> str:
+    words = re.split(r"[_\-. ]+", re.sub(r"[_\-. ]\d+k?$", "", path.stem, flags=re.IGNORECASE))
+    return words[-1].lower() if len(words) > 1 else ""
+
+
+def _listed(items: list) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def mesh_findings(path: Path) -> list[str]:

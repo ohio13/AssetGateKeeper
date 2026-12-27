@@ -30,7 +30,7 @@ from agk_gate.common import (
     RULES_FILENAME, SERVER_ENV_IDENTITY, SERVER_ENV_URL, TEXTURE_SUFFIXES, trimesh, __version__, walk_files,
 )
 from agk_gate.compare import compare, file_at_revision, comparison_text
-from agk_gate.engine_settings import sidecar_paths
+from agk_gate.engine_settings import godot_dependencies, sidecar_paths
 from agk_gate.materials import used_by_gltf
 from agk_gate.config import (
     AssetError, Budget, check_totals, ConfigError, EXCEPTION_WARN_DAYS, Finding,
@@ -48,7 +48,7 @@ from agk_gate.audit import (
     resolve_server, resolve_tagging, RulesFileError, run_audit, run_heal_history,
     suggest_naming,
 )
-from agk_gate.scope import project_root_for, Scope
+from agk_gate.scope import project_root_for, REASON_WORDS, Scope, scope_for
 from agk_gate.report import (
     describe_skipped, printable, Reporter, skipped_files, Telemetry,
 )
@@ -314,6 +314,8 @@ def dependency_paths(path: Path) -> list[Path]:
     up in the fallback location invalidates the cached "missing reference").
     """
     settings = list(sidecar_paths(path))         # the engine's import settings beside it
+    if path.suffix.lower() in TEXTURE_SUFFIXES:
+        settings.extend(godot_dependencies(path))
     if path.suffix.lower() in FBX_SUFFIXES:
         try:
             references = read_fbx(path).references
@@ -823,9 +825,9 @@ def run_once(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
              recursive: bool, exclude: Sequence[str] = (),
              follow_symlinks: bool = False, allow_empty: bool = False,
              totals: Sequence["MemoryTotal"] = (), cache: Optional[VerdictCache] = None,
-             jobs: Optional[int] = 1, include: Sequence[str] = ()) -> int:
+             jobs: Optional[int] = 1, include: Sequence[str] = (), previews: bool = False) -> int:
     unreadable: list[str] = []
-    scope = Scope(root, include, exclude)
+    scope = Scope(root, include, exclude, previews=previews)
     walked = walk_files(root, recursive=recursive, follow_symlinks=follow_symlinks,
                         on_skip=unreadable.append, enter=scope.walk_folder)
     candidates = sorted(p for p in walked if is_candidate(p, exclude) and not scope.reason(p))
@@ -920,7 +922,8 @@ def run_once(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
 
 
 def run_watch(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
-              recursive: bool, exclude: Sequence[str] = (), include: Sequence[str] = ()) -> int:
+              recursive: bool, exclude: Sequence[str] = (), include: Sequence[str] = (),
+              previews: bool = False) -> int:
     if Observer is None:
         LOG.error("watchdog is not installed: python -m pip install watchdog")
         return 2
@@ -928,7 +931,7 @@ def run_watch(root: Path, gatekeeper: Gatekeeper, reporter: Reporter,
     work_queue: "queue.Queue[Optional[Path]]" = queue.Queue()
     worker = WatchWorker(work_queue, gatekeeper, reporter)
     worker.exclude = tuple(exclude)
-    worker.scope = Scope(root, include, exclude)
+    worker.scope = Scope(root, include, exclude, previews=previews)
     worker.start()
 
     handler = AssetEventHandler(work_queue)
@@ -1528,6 +1531,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="check only files in folders matching this glob, e.g. 'MM_*' "
                              "(repeatable; same as [filters] include; .agkignore files "
                              "are always honoured)")
+    parser.add_argument("--godot-strict", action="store_true", default=None,
+                        help="fail textures whose Godot import settings only the open editor puts "
+                             "right (no mip maps, no video memory compression, a normal map not "
+                             "marked as one): for games built from the command line, where nothing "
+                             "does. Same as [severity] godot_strict = \"fail\"")
     parser.add_argument("--platform", metavar="NAME", default=None,
                         help="apply the [platforms.<NAME>] compression profile from rules.toml "
                              "(e.g. mobile, console, pc)")
@@ -1950,15 +1958,17 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
         # [filters] libraries is read from the rules when there are any; the
         # rest of the budget plays no part in an audit.
         libraries = tuple(getattr(args, "library", None) or ())
+        previews = False
         rules_file = Path(args.rules) if args.rules else watch_dir / RULES_FILENAME
         if rules_file.is_file():
             try:
-                libraries = tuple(load_rules(rules_file)[0].libraries) + libraries
+                audited = load_rules(rules_file)[0]
+                libraries, previews = tuple(audited.libraries) + libraries, audited.check_previews
             except ConfigError as exc:
                 LOG.error("%s", exc)
                 return 2
-        return run_audit(watch_dir, Scope(watch_dir, tuple(getattr(args, "include", None) or ())),
-                         libraries)
+        return run_audit(watch_dir, Scope(watch_dir, tuple(getattr(args, "include", None) or ()),
+                                          previews=previews), libraries)
 
     if trimesh is None or Image is None:
         missing = [name for name, module in (("trimesh", trimesh), ("pillow", Image)) if module is None]
@@ -2118,12 +2128,11 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
             return 2
         # A hook or a DCC button checks one file: the project's .agkignore and
         # [filters] include still decide whether it is checked at all.
-        single_scope = Scope(project_root_for(root), budget.include, budget.exclude)
+        single_scope = scope_for(project_root_for(root), budget)
         why = single_scope.reason(root.resolve())
         if why:
-            LOG.info("%s not checked: %s", root.name,
-                     "an .agkignore leaves it out" if why == "ignored"
-                     else "outside [filters] include")
+            reporter.left_out(root, REASON_WORDS[why])
+            reporter.close()
             return 0
         if getattr(args, "exception_path", None) and exceptions:
             relative = str(args.exception_path).replace("\\", "/").lstrip("/")
@@ -2169,13 +2178,14 @@ def run_args(args: argparse.Namespace, sink: Optional[list] = None) -> int:
         status = run_once(watch_dir, gatekeeper, reporter, args.recursive, budget.exclude,
                           follow_symlinks=getattr(args, "follow_symlinks", False),
                           allow_empty=getattr(args, "allow_empty", False), totals=totals,
-                          cache=cache, jobs=jobs, include=budget.include)
+                          cache=cache, jobs=jobs, include=budget.include,
+                          previews=budget.check_previews)
         if args.report:
             write_reports(args.report, reporter.verdicts, watch_dir)
     else:
         if args.report:
             LOG.warning("--report is written by --once runs only; ignored while watching")
         status = run_watch(watch_dir, gatekeeper, reporter, args.recursive, budget.exclude,
-                           budget.include)
+                           budget.include, budget.check_previews)
     reporter.close()
     return status

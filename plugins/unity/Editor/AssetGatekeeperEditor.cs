@@ -116,7 +116,7 @@ namespace AssetGatekeeper.Editor
         static volatile bool stopping;
 
         static int progressId = -1;
-        static int batchTotal, batchDone, batchFailed, batchNotChecked;
+        static int batchTotal, batchDone, batchFailed, batchNotChecked, batchSkipped;
         static bool batchManual;
 
         static AgkChecker()
@@ -180,7 +180,7 @@ namespace AssetGatekeeper.Editor
                 stopping = false;
                 if (batchTotal == batchDone)
                 {
-                    batchTotal = batchDone = batchFailed = batchNotChecked = 0;
+                    batchTotal = batchDone = batchFailed = batchNotChecked = batchSkipped = 0;
                     batchManual = false;
                     ReasonsShown.Clear();
                 }
@@ -326,8 +326,11 @@ namespace AssetGatekeeper.Editor
             }
             if (finished && (batchManual || batchFailed > 0 || batchNotChecked > 0))
             {
-                string summary = Tag + batchDone + " asset(s) checked: " + (batchDone - batchFailed - batchNotChecked)
+                int checkedCount = batchDone - batchSkipped;
+                string summary = Tag + checkedCount + " asset(s) checked: "
+                                 + (checkedCount - batchFailed - batchNotChecked)
                                  + " passed, " + batchFailed + " failed"
+                                 + (batchSkipped > 0 ? ", " + batchSkipped + " left out" : "")
                                  + (batchNotChecked > 0 ? ", " + batchNotChecked + " NOT checked" : "");
                 if (batchFailed > 0) summary += "  (search l:" + FailedLabel + " in the Project window)";
                 Debug.Log(summary);
@@ -351,6 +354,10 @@ namespace AssetGatekeeper.Editor
                     batchFailed++;
                     SetFailedLabel(asset, true);
                     Debug.LogError(FailureMessage(result), asset);
+                    break;
+                case GateOutcome.Skipped:          // left out on purpose; the summary counts them
+                    batchSkipped++;
+                    SetFailedLabel(asset, false);
                     break;
                 default:
                     batchNotChecked++;

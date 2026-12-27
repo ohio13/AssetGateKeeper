@@ -2245,7 +2245,8 @@ print("§9e. engine presets accept the common map names (15 Dec 2026)")
 def _naming(preset):
     return agk.Budget.from_mapping(agk.parse_rules_text(f'[naming]\npreset = ["{preset}"]\n'))
 _common = ("T_Rock_BaseColor", "T_Rock_AO", "T_Rock_Height", "T_Rock_Normal", "T_Rock_Roughness",
-           "T_Rock_ORM", "T_Rock_Normal_DX", "T_Rock_Normal_GL", "T_Rock_nor_gl", "T_Rock_Albedo_02")
+           "T_Rock_ORM", "T_Rock_Normal_DX", "T_Rock_Normal_GL", "T_Rock_nor_gl", "T_Rock_Albedo_02",
+           "T_Rock_Macro", "T_rock_macro", "T_Rock_Detail", "T_Rock_DetailNormal", "T_Rock_DetailMask")
 for _preset in ("unreal", "unity", "godot", "gltf", "default"):
     _refused = [name for name in _common if agk.texture_name_problem(name, _naming(_preset))]
     expect(f"{_preset}: a Substance/Quixel/TextureGenerator set passes", not _refused, _refused)
@@ -2253,9 +2254,9 @@ expect("unreal still wants T_ and keeps its short forms",
        agk.texture_name_problem("Rock_BaseColor", _naming("unreal"))
        and not agk.texture_name_problem("T_Rock_D", _naming("unreal"))
        and not agk.texture_name_problem("T_Rock_BC", _naming("unreal")))
-expect("a name that says nothing still fails (T_Rock_Final, T_Rock_Macro)",
+expect("a name that says nothing still fails (T_Rock_Final, T_Rock_Macros)",
        agk.texture_name_problem("T_Rock_Final", _naming("unreal"))
-       and agk.texture_name_problem("T_Rock_Macro", _naming("unity")))
+       and agk.texture_name_problem("T_Rock_Macros", _naming("unity")))
 expect("a convention tag counts only after a normal-map name (T_Rock_BaseColor_DX fails)",
        agk.texture_name_problem("T_Rock_BaseColor_DX", _naming("unreal")))
 expect("Poly Haven downloads pass by default, resolution and all (rock_wall_diff_4k, _nor_gl_4k)",

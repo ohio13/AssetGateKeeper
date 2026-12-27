@@ -921,6 +921,7 @@ python asset_gatekeeper.py [folder] [options]
 | `--max-materials N` | Override the material-slot budget |
 | `--max-influences N` | Override the per-vertex bone-weight budget |
 | `--max-uvs N` | Override the UV-channel budget |
+| `--godot-strict` | Fail textures whose Godot import settings only the open editor puts right: for games built from the command line (same as `[severity] godot_strict = "fail"`; see [05](05-RULES-REFERENCE.md)) |
 | `--platform NAME` | Apply the `[platforms.<NAME>]` compression profile |
 | `--tag-mode MODE` | How a near-miss asset tag is handled: `auto`, `suggest` (default), `strict` |
 | `--exclude GLOB` | Ignore files matching this glob (repeatable; same as `[filters] exclude`) |

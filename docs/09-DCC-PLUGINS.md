@@ -589,12 +589,17 @@ failures in a dock.
   warning, once per reason, and a row in the dock. It is never a pass.
 * **Check project** checks every model and texture under `res://`.
 * As in Unity, the import is not stopped: this reports, it does not block.
+* A file the project leaves out (an `.agkignore`, `[filters] include`, a
+  TextureGenerator preview) gets no line and no row; the summary counts it as "left
+  out". (Until 27 Dec 2026 it was listed as NOT checked. The same goes for Unity.)
+* Building without the editor? Add `--godot-strict` to the gate on the build machine:
+  see [Godot built from the command line](05-RULES-REFERENCE.md#texture).
 
 ### Limits
 
 * There is no per-file timeout: the add-on runs the gate with `OS.execute`,
-  which in Godot 4.2 waits for the program to end (`OS.execute_with_pipe`,
-  which does not, arrived in 4.3). A file the gate takes long over keeps the
+  which waits for the program to end (`OS.execute_with_pipe`, which does not, is
+  not in 4.2, so the add-on does not use it). A file the gate takes long over keeps the
   background thread busy (the editor stays usable), and closing the editor
   waits for the batch being checked (up to 50 files, a few seconds for
   ordinary assets).
@@ -605,8 +610,8 @@ failures in a dock.
 
 ### What is tested, and how
 
-`tests/test_engine_plugins.py --only godot` (CI job *godot plug-in*, Godot
-4.2.2 downloaded and checked against its published SHA-512) copies
+`tests/test_engine_plugins.py --only godot` (CI job *godot plug-in*, run in Godot
+4.2.2 and in 4.8, each downloaded and checked against its published SHA-512) copies
 `tests/godot_project` to `scratch/`, adds the add-on and some assets, and:
 
 1. runs `godot --headless --script res://test_runner.gd`, which calls the
@@ -621,10 +626,13 @@ failures in a dock.
 2. opens the same project in the headless editor (`--headless --editor`),
    where the add-on is enabled and Godot's first import of the project reaches
    it: the test looks for the startup line, no script errors, and the
-   over-budget model's and texture's `push_error` lines.
+   over-budget model's and texture's `push_error` lines;
+3. imports two textures with no window and compares the settings Godot wrote with
+   what `--godot-strict` said before the import and after it.
 
-Verified with Godot 4.2.2 on Linux, 10 Nov 2026. Not tried yet: Windows, the
-dock as an artist sees it, and Godot 4.3/4.4.
+Verified with Godot 4.2.2 and 4.8 on Linux, 27 Dec 2026: every check passes in both.
+The versions between them have not been run. Not tried yet: Windows, and the dock as
+an artist sees it.
 
 ### Batches (Unity and Godot)
 

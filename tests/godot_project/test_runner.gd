@@ -71,6 +71,7 @@ func _initialize() -> void:
 	report.npot = runner.check(_full("res://textures/odd_Albedo.png"), "res://textures/odd_Albedo.png")
 	report.missing = runner.check(_full("res://models/missing.obj"), "res://models/missing.obj")
 	report.no_python = _runner(_full("res://no/python")).check(_full("res://models/good.obj"), "res://models/unconfigured.obj")
+	report.left_out = runner.check(_full("res://textures/reference_photo.png"), "res://textures/reference_photo.png")
 	report.version = runner.version()
 	report.parse_garbage = GateRunner.parse(GateRunner.new_result("x", "x"), "Traceback\nImportError: no trimesh\n", 2)
 
@@ -130,6 +131,10 @@ func _initialize() -> void:
 	dock.show_result(report.heavy)
 	dock.show_result(report.no_python)
 	dock.show_result(report.good)
+	var was_failing: Dictionary = report.left_out.duplicate()
+	was_failing.outcome = "failed"
+	dock.show_result(was_failing)
+	dock.show_result(report.left_out)
 	report.dock_after_three = dock.listed_paths()
 	var fixed: Dictionary = report.heavy.duplicate()
 	fixed.outcome = "passed"

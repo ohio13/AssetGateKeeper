@@ -96,7 +96,7 @@ class Picture:
 
 _KINDS = {
     "base_colour": "albedo basecolor basecolour diffuse diff col color colour",
-    "normal": "normal nrm nor normalgl normaldx",
+    "normal": "normal nrm nor normalgl normaldx detailnormal",
     "roughness": "roughness rough smoothness gloss glossiness",
     "metallic": "metallic metalness metal",
     "occlusion": "ao occlusion ambientocclusion",
